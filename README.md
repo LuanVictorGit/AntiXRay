@@ -9,7 +9,7 @@ AntiXray rewrites chunk and block packets on network threads before they are tra
 ## 1. Project Overview & Current Status
 
 - **Plugin Name:** AntiXray
-- **Current Version:** `1.3.5`
+- **Current Version:** `1.3.6`
 - **Author:** `lHawk_`
 - **Contact Discord:** https://minebuilders.com.br/discord
 - **Status:** Production-Ready (Verified on Minecraft 26.3, Paper & Folia)
@@ -202,7 +202,10 @@ proximity-distance: 16
 
 ## 11. Version History
 
-- **v1.3.5** (Current)
+- **v1.3.6** (Current)
+  - Natural blocks players also build with (sand, sandstone, terracotta, obsidian, glowstone, ice, grass, moss, amethyst...: `ore-shuffle.natural-surface`) only count as natural in chunks nobody has stayed near, so ore blocks placed in such walls are never moved.
+  - A plan made with nobody near is re-planned when a player arrives before it is applied (teleport), so the strict "nothing visible changes" rule always applies to chunks a client may have.
+- **v1.3.5**
   - Veins touching moss, sculk, mud, amethyst, sand, terracotta, ice... (lush caves, deep dark, geodes, badlands) are no longer mistaken for builds; see-through cave blocks (sculk veins, glow lichen, dripstone, plants, amethyst buds) count as openings. New chunk marker (`ores_shuffled_2`): every chunk gets one more pass. Real server, two old regions: diamonds at seed-predicted spots 5.9% / 7.6% before, 1.4% / 1.1% after (the rest: cave veins players may have seen, and chance).
 - **v1.3.4**
   - The "nothing visible changes" rule only applies when a player is within view distance of the chunk (only a client that already had it could compare); otherwise any destination is used, so fewer veins are left without a spot.

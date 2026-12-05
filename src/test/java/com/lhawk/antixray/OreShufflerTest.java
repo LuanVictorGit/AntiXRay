@@ -244,4 +244,19 @@ class OreShufflerTest {
         assertTrue(OreShuffler.plan(grid, H, -64, new SplittableRandom(3), settings(), false, true, false).isEmpty());
         assertEquals(1, OreShuffler.plan(grid, H, -64, new SplittableRandom(3), settings(), false, false, true).size());
     }
+
+    @Test
+    void oreInASandstoneWallOfAFrequentedChunkStays() {
+        Config.Shuffle s = settings();
+        s.natural = EnumSet.of(Material.BEDROCK, Material.SANDSTONE);
+        s.naturalSurface = EnumSet.of(Material.SANDSTONE);
+        Material[] grid = rock(Material.STONE);
+        grid[OreShuffler.index(7, 12, 7)] = Material.DIAMOND_ORE;
+        grid[OreShuffler.index(7, 13, 7)] = Material.SANDSTONE;
+        OreShuffler.View frequented = OreShuffler.View.simple(s);
+        frequented.allowSurface = false;
+        assertTrue(OreShuffler.plan(grid, H, -64, new SplittableRandom(5), s, false, true, true, frequented).isEmpty());
+        OreShuffler.View untouched = OreShuffler.View.simple(s);
+        assertEquals(1, OreShuffler.plan(grid, H, -64, new SplittableRandom(5), s, false, true, true, untouched).size());
+    }
 }

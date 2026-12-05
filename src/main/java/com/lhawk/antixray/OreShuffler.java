@@ -276,6 +276,9 @@ final class OreShuffler implements Listener {
             // Only a client that already has this chunk could compare it before/after the shuffle: when no player
             // is within view distance of it, any destination is fine (every vein gets moved).
             view.strict = anyPlayerHasChunk(world, cx, cz);
+            // In a chunk players have stayed in, a vein touching sandstone, terracotta, obsidian... may be a build.
+            view.allowSurface = exposedAllowed;
+            boolean strictPlan = view.strict;
             int minY = world.getMinHeight();
             int maxY = world.getMaxHeight();
             long seed = secure.nextLong();
@@ -289,7 +292,7 @@ final class OreShuffler implements Listener {
                 }
                 unplacedVeins.addAndGet(view.unplaced);
                 List<Move> result = moves;
-                Scheduling.runAtChunk(plugin, world, cx, cz, () -> apply(world, cx, cz, result, attempt, finalMark));
+                Scheduling.runAtChunk(plugin, world, cx, cz, () -> apply(world, cx, cz, result, attempt, finalMark, strictPlan));
             });
         } catch (Throwable t) {
             logError(t);
@@ -338,9 +341,17 @@ final class OreShuffler implements Listener {
         inFlight.decrementAndGet();
     }
 
-    private void apply(World world, int cx, int cz, List<Move> moves, int attempt, byte finalMark) {
+    private void apply(World world, int cx, int cz, List<Move> moves, int attempt, byte finalMark, boolean strictPlan) {
         long start = System.nanoTime();
         try {
+            // A player arrived (teleport) between the copy and now: he may have the chunk already, so the plan must be
+            // the strict one (nothing visible changes). Plan again later.
+            if (!strictPlan && moves != null && !moves.isEmpty() && world.isChunkLoaded(cx, cz) && anyPlayerHasChunk(world, cx, cz)) {
+                retries.add(new long[] {world.getUID().getMostSignificantBits(), world.getUID().getLeastSignificantBits(),
+                    cx, cz, System.currentTimeMillis() + 1000L, attempt});
+                done(world, cx, cz);
+                return;
+            }
             applyMoves(world, cx, cz, moves, attempt, finalMark);
         } finally {
             mainNanos.addAndGet(System.nanoTime() - start);
@@ -572,7 +583,7 @@ final class OreShuffler implements Listener {
             if (borderOnly && outside.isEmpty()) continue;
             Set<Integer> veinSet = new HashSet<Integer>(vein);
             int[] openSides = new int[1];
-            if (surroundingFiller(grid, vein, veinSet, s, openSides) == null) continue; // touches a build: leave it
+            if (surroundingFiller(grid, vein, veinSet, s, openSides, view.allowSurface) == null) continue; // a build: leave it
             boolean isExposed = openSides[0] > 0;
             if (isExposed ? !exposed : !enclosed) continue;
             Move move = relocate(grid, vein, veinSet, height, minY, random, s, isExposed, view);
@@ -597,7 +608,7 @@ final class OreShuffler implements Listener {
      * natural opening (a build). Sides open to air, water or lava are counted in {@code openSides[0]}.
      */
     private static Material surroundingFiller(Material[] grid, List<Integer> vein, Set<Integer> veinSet, Config.Shuffle s,
-                                              int[] openSides) {
+                                              int[] openSides, boolean allowSurface) {
         Map<Material, Integer> counts = new EnumMap<Material, Integer>(Material.class);
         for (int c : vein) {
             int x = c & 15, z = (c >> 4) & 15, y = c >> 8;
@@ -611,7 +622,8 @@ final class OreShuffler implements Listener {
                     counts.merge(m, 1, Integer::sum);
                 } else if (OPEN.contains(m)) {
                     openSides[0]++;
-                } else if (!s.natural.contains(m) && !s.ores.contains(m)) {
+                } else if ((!s.natural.contains(m) && !s.ores.contains(m))
+                    || (!allowSurface && s.naturalSurface.contains(m))) {
                     return null;
                 }
             }
@@ -744,6 +756,8 @@ final class OreShuffler implements Listener {
         int unplaced;
         /** A client may already have this chunk: moves must not change anything it can see. */
         boolean strict = true;
+        /** Nobody has stayed near this chunk: natural blocks players also build with count as natural. */
+        boolean allowSurface = true;
 
         View(Set<Material> fillers, Set<Material> hidden, Map<Material, Material> explicit, boolean smart,
              org.bukkit.World.Environment env) {

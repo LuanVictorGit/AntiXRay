@@ -176,6 +176,15 @@ public class Config {
                 "ANCIENT_DEBRIS");
         }
         sh.natural = Collections.unmodifiableSet(OreShuffler.materials(natural));
+        // Natural blocks players also build with: they only count as natural in chunks nobody has stayed near.
+        List<String> surface = s.getStringList("natural-surface");
+        if (surface.isEmpty()) {
+            surface = java.util.Arrays.asList("SAND", "RED_SAND", "SANDSTONE", "RED_SANDSTONE", "TERRACOTTA", "*_TERRACOTTA",
+                "OBSIDIAN", "GLOWSTONE", "SHROOMLIGHT", "ICE", "PACKED_ICE", "BLUE_ICE", "SNOW_BLOCK", "BONE_BLOCK",
+                "GRASS_BLOCK", "PODZOL", "MYCELIUM", "MUD", "NETHER_WART_BLOCK", "WARPED_WART_BLOCK", "MOSS_BLOCK",
+                "AMETHYST_BLOCK");
+        }
+        sh.naturalSurface = Collections.unmodifiableSet(OreShuffler.materials(surface));
         return sh;
     }
 
@@ -260,6 +269,8 @@ public class Config {
         Set<Material> fillers = Collections.emptySet();
         /** Natural blocks an enclosed vein may touch besides rock (bedrock, gravel, other ores...). Never targets. */
         Set<Material> natural = Collections.emptySet();
+        /** Subset of natural that players also build with (sandstone, terracotta, obsidian, glowstone, ice...). */
+        Set<Material> naturalSurface = Collections.emptySet();
 
         boolean isWorld(World world) {
             if (world == null) return false;
