@@ -64,7 +64,7 @@ final class OreShuffler implements Listener {
     /** An exposed vein is left alone when a player is this close: he might be looking at it. */
     private static final int EXPOSED_PLAYER_DISTANCE_SQ = 20 * 20;
     /** How long the block updates of a move are kept from clients (they are broadcast at the end of the tick). */
-    private static final long MUTE_MILLIS = 5_000L;
+    private static final long MUTE_MILLIS = 2_000L;
     /** Natural openings an exposed vein may touch. */
     static final Set<Material> OPEN = EnumSet.of(Material.AIR, Material.CAVE_AIR, Material.WATER, Material.LAVA);
 
@@ -83,12 +83,12 @@ final class OreShuffler implements Listener {
     private final AtomicLong veinsMoved = new AtomicLong();
     private final AtomicLong exposedMoved = new AtomicLong();
     /**
-     * Blocks just changed by a move, per world: packed position -> (expiry millis << 1 | 1 when it became an ore).
+     * Blocks just changed by a move, per world: packed position -> {expiry millis, block state id it was set to}.
      * The server would broadcast those changes to every player who has the chunk, telling a client which hidden
      * blocks became ores and which stopped being ores; {@link PacketHandler} drops them instead.
      */
-    private final java.util.concurrent.ConcurrentHashMap<java.util.UUID, java.util.concurrent.ConcurrentHashMap<Long, Long>> muted =
-        new java.util.concurrent.ConcurrentHashMap<java.util.UUID, java.util.concurrent.ConcurrentHashMap<Long, Long>>();
+    private final java.util.concurrent.ConcurrentHashMap<java.util.UUID, java.util.concurrent.ConcurrentHashMap<Long, long[]>> muted =
+        new java.util.concurrent.ConcurrentHashMap<java.util.UUID, java.util.concurrent.ConcurrentHashMap<Long, long[]>>();
     private int muteSweep;
     private final AtomicInteger inFlight = new AtomicInteger();
     /** Time spent on the main/region threads (chunk copy + block changes), for /antixray status. */
@@ -110,24 +110,32 @@ final class OreShuffler implements Listener {
     long getVeinsMoved() { return veinsMoved.get(); }
     long getExposedMoved() { return exposedMoved.get(); }
 
-    /** True when this block update comes from a move (same kind of block: ore or not) and must not reach clients. */
-    boolean isMuted(World world, int x, int y, int z, boolean ore) {
-        java.util.concurrent.ConcurrentHashMap<Long, Long> map = muted.get(world.getUID());
+    /**
+     * True when this block update is the one a move made (same position, exact same block state, within 2 s) and
+     * must not reach clients. Any other change there (someone breaking the block) goes through.
+     */
+    boolean isMuted(World world, int x, int y, int z, int stateId) {
+        java.util.concurrent.ConcurrentHashMap<Long, long[]> map = muted.get(world.getUID());
         if (map == null || map.isEmpty()) return false;
-        Long value = map.get(BlockManager.pack(x, y, z));
-        if (value == null || (value >>> 1) < System.currentTimeMillis()) return false;
-        return ((value & 1L) == 1L) == ore;
+        long[] value = map.get(BlockManager.pack(x, y, z));
+        return value != null && value[0] >= System.currentTimeMillis() && value[1] == stateId;
     }
 
-    private void mute(World world, int x, int y, int z, boolean ore) {
-        muted.computeIfAbsent(world.getUID(), k -> new java.util.concurrent.ConcurrentHashMap<Long, Long>())
-            .put(BlockManager.pack(x, y, z), ((System.currentTimeMillis() + MUTE_MILLIS) << 1) | (ore ? 1L : 0L));
+    private void mute(World world, int x, int y, int z, Material to) {
+        int stateId;
+        try {
+            stateId = io.github.retrooper.packetevents.util.SpigotConversionUtil.fromBukkitBlockData(to.createBlockData()).getGlobalId();
+        } catch (Throwable t) {
+            return;
+        }
+        muted.computeIfAbsent(world.getUID(), k -> new java.util.concurrent.ConcurrentHashMap<Long, long[]>())
+            .put(BlockManager.pack(x, y, z), new long[] {System.currentTimeMillis() + MUTE_MILLIS, stateId});
     }
 
     private void sweepMuted() {
         long now = System.currentTimeMillis();
-        for (java.util.concurrent.ConcurrentHashMap<Long, Long> map : muted.values()) {
-            map.values().removeIf(v -> (v >>> 1) < now);
+        for (java.util.concurrent.ConcurrentHashMap<Long, long[]> map : muted.values()) {
+            map.values().removeIf(v -> v[0] < now);
         }
     }
     int getQueued() { return queue.size() + inFlight.get(); }
@@ -233,13 +241,14 @@ final class OreShuffler implements Listener {
             boolean exposed = exposedAllowed;
             byte finalMark = exposedAllowed ? FULL : DONE;
             ChunkSnapshot snap = chunk.getChunkSnapshot(false, false, false);
+            View view = productionView(world);
             int minY = world.getMinHeight();
             int maxY = world.getMaxHeight();
             long seed = secure.nextLong();
             worker.execute(() -> {
                 List<Move> moves;
                 try {
-                    moves = analyse(snap, minY, maxY, seed, settings, borderOnly, enclosed, exposed);
+                    moves = analyse(snap, minY, maxY, seed, settings, borderOnly, enclosed, exposed, view);
                 } catch (Throwable t) {
                     logError(t);
                     moves = null;
@@ -252,6 +261,33 @@ final class OreShuffler implements Listener {
             done(world, cx, cz);
         }
     }
+
+    /** The view rules of this server: same filler list, hidden blocks, replacements and option as ChunkManager. */
+    private View productionView(World world) {
+        Compatibility compat = plugin.getCompatibility();
+        Config config = plugin.getConfiguration();
+        Set<Material> hidden = hiddenMaterials;
+        if (hidden == null || hiddenFor != compat) {
+            Set<Material> set = java.util.EnumSet.noneOf(Material.class);
+            for (Material m : Material.values()) {
+                if (m.isBlock() && !m.isLegacy() && compat.isOre(m)) set.add(m);
+            }
+            hidden = set;
+            hiddenMaterials = set;
+            hiddenFor = compat;
+        }
+        Map<Material, Material> explicit = new EnumMap<Material, Material>(Material.class);
+        for (Map.Entry<String, String> e : config.getHiddenReplacements().entrySet()) {
+            Material from = Material.matchMaterial(e.getKey().toUpperCase(Locale.ROOT));
+            Material to = Material.matchMaterial(e.getValue().toUpperCase(Locale.ROOT));
+            if (from != null && to != null) explicit.put(from, to);
+        }
+        return new View(fillerMaterials, hidden, explicit, config.isSmartReplacement(), world.getEnvironment());
+    }
+
+    private volatile Set<Material> hiddenMaterials;
+    private volatile Compatibility hiddenFor;
+    private final Set<Material> fillerMaterials = materials(new ArrayList<String>(Compatibility.fillerNames()));
 
     private void done(World world, int cx, int cz) {
         queued.remove(world.getUID() + ":" + cx + ":" + cz);
@@ -291,6 +327,10 @@ final class OreShuffler implements Listener {
                     }
                 }
                 if (!intact) continue;
+                // Someone may have dug next to the vein (or its new place) since the snapshot: it must still be
+                // enclosed by natural blocks (or natural openings for a cave vein), or it would appear/vanish in
+                // front of him.
+                if (!stillNatural(world, bx, bz, move, shuffle)) continue;
                 if (move.exposed && playerNear(players, bx + move.x, move.y, bz + move.z)) {
                     skippedNearPlayer = true;
                     continue;
@@ -313,7 +353,7 @@ final class OreShuffler implements Listener {
                 if (!intact) continue;
                 for (Cell c : move.cells) {
                     Block block = world.getBlockAt(bx + c.x, c.y, bz + c.z);
-                    mute(world, bx + c.x, c.y, bz + c.z, shuffle.ores.contains(c.to));
+                    mute(world, bx + c.x, c.y, bz + c.z, c.to);
                     block.setType(c.to, false);
                     if (journal != null) journal.append(bx + c.x).append(' ').append(c.y).append(' ').append(bz + c.z).append(' ')
                         .append(c.from.name()).append(' ').append(c.to.name()).append('\n');
@@ -343,6 +383,24 @@ final class OreShuffler implements Listener {
         } finally {
             done(world, cx, cz);
         }
+    }
+
+    private static boolean stillNatural(World world, int bx, int bz, Move move, Config.Shuffle s) {
+        Set<Long> own = new HashSet<Long>();
+        for (Cell c : move.cells) own.add(BlockManager.pack(bx + c.x, c.y, bz + c.z));
+        for (Cell c : move.cells) {
+            for (int[] off : Sight.OFFSETS) {
+                int lx = c.x + off[0], lz = c.z + off[2];
+                if (lx < 0 || lx > 15 || lz < 0 || lz > 15) continue; // checked with move.outside
+                int x = bx + lx, y = c.y + off[1], z = bz + lz;
+                if (own.contains(BlockManager.pack(x, y, z))) continue;
+                Material m = world.getBlockAt(x, y, z).getType();
+                if (s.fillers.contains(m) || s.natural.contains(m) || s.ores.contains(m)) continue;
+                if (move.exposed && OPEN.contains(m)) continue;
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean playerNear(List<Player> players, int x, int y, int z) {
@@ -397,7 +455,7 @@ final class OreShuffler implements Listener {
 
     /** Reads a chunk snapshot into a local grid and plans the vein moves. Pure function of its inputs. */
     static List<Move> analyse(ChunkSnapshot snap, int minY, int maxY, long seed, Config.Shuffle s, boolean borderOnly,
-                              boolean enclosed, boolean exposed) {
+                              boolean enclosed, boolean exposed, View view) {
         int height = maxY - minY;
         Material[] grid = new Material[16 * 16 * height];
         for (int y = 0; y < height; y++) {
@@ -407,7 +465,7 @@ final class OreShuffler implements Listener {
                 }
             }
         }
-        return plan(grid, height, minY, new SplittableRandom(seed), s, borderOnly, enclosed, exposed);
+        return plan(grid, height, minY, new SplittableRandom(seed), s, borderOnly, enclosed, exposed, view);
     }
 
     static int index(int x, int y, int z) {
@@ -424,6 +482,12 @@ final class OreShuffler implements Listener {
 
     static List<Move> plan(Material[] grid, int height, int minY, SplittableRandom random, Config.Shuffle s,
                            boolean borderOnly, boolean enclosed, boolean exposed) {
+        return plan(grid, height, minY, random, s, borderOnly, enclosed, exposed, View.simple(s));
+    }
+
+    static List<Move> plan(Material[] grid, int height, int minY, SplittableRandom random, Config.Shuffle s,
+                           boolean borderOnly, boolean enclosed, boolean exposed, View view) {
+        view.start(grid, minY);
         List<Move> moves = new ArrayList<Move>();
         boolean[] visited = new boolean[grid.length];
         for (int i = 0; i < grid.length; i++) {
@@ -458,13 +522,12 @@ final class OreShuffler implements Listener {
             if (borderOnly && outside.isEmpty()) continue;
             Set<Integer> veinSet = new HashSet<Integer>(vein);
             int[] openSides = new int[1];
-            Material fillerHere = surroundingFiller(grid, vein, veinSet, s, openSides);
-            if (fillerHere == null) continue; // touches a build (or nothing but caves): leave it
+            if (surroundingFiller(grid, vein, veinSet, s, openSides) == null) continue; // touches a build: leave it
             boolean isExposed = openSides[0] > 0;
             if (isExposed ? !exposed : !enclosed) continue;
-            Move move = relocate(grid, vein, veinSet, fillerHere, height, minY, random, s, isExposed);
+            Move move = relocate(grid, vein, veinSet, height, minY, random, s, isExposed, view);
             // No free cave wall for it: better inside the rock than where the seed says.
-            if (move == null && isExposed) move = relocate(grid, vein, veinSet, fillerHere, height, minY, random, s, false);
+            if (move == null && isExposed) move = relocate(grid, vein, veinSet, height, minY, random, s, false, view);
             if (move != null) move.exposed = isExposed; // old place touched a cave: player check and open neighbours
             if (move != null) {
                 move.outside.addAll(outside);
@@ -513,8 +576,8 @@ final class OreShuffler implements Listener {
         return best;
     }
 
-    private static Move relocate(Material[] grid, List<Integer> vein, Set<Integer> veinSet, Material fillerHere,
-                                 int height, int minY, SplittableRandom random, Config.Shuffle s, boolean exposed) {
+    private static Move relocate(Material[] grid, List<Integer> vein, Set<Integer> veinSet,
+                                 int height, int minY, SplittableRandom random, Config.Shuffle s, boolean exposed, View view) {
         int maxShift = s.maxYShift;
         int attempts = exposed ? MAX_EXPOSED_ATTEMPTS : MAX_ATTEMPTS;
         // An exposed vein must land on a cave/fluid wall: pick an open cell and put a block of the vein next to it.
@@ -575,32 +638,154 @@ final class OreShuffler implements Listener {
             }
             if (!ok || (exposed && open == 0)) continue;
 
+            // Try it on the grid: the old place gets exactly the block clients were shown there (the ore's
+            // disguise), the new place keeps showing its rock. A client that compares the chunk before and after
+            // must see no difference anywhere around, so a move that would change what is shown is not taken.
+            int n = vein.size();
+            Material[] ores = new Material[n];
+            Material[] rocks = new Material[n];
+            Material[] shown = new Material[n];
+            for (int k = 0; k < n; k++) {
+                ores[k] = grid[vein.get(k)];
+                rocks[k] = grid[targets.get(k)];
+                shown[k] = view.seenBefore(vein.get(k));
+            }
+            for (int k = 0; k < n; k++) grid[targets.get(k)] = variantFor(ores[k], rocks[k]);
+            for (int k = 0; k < n; k++) grid[vein.get(k)] = shown[k];
+            if (!view.unchangedAround(grid, vein, targets, height)) {
+                for (int k = 0; k < n; k++) grid[vein.get(k)] = ores[k];
+                for (int k = 0; k < n; k++) grid[targets.get(k)] = rocks[k];
+                continue;
+            }
+
             Move move = new Move();
             move.exposed = exposed;
             move.x = vein.get(0) & 15;
             move.y = (vein.get(0) >> 8) + minY;
             move.z = (vein.get(0) >> 4) & 15;
-            for (int k = 0; k < vein.size(); k++) {
+            for (int k = 0; k < n; k++) {
                 int c = vein.get(k);
                 int t = targets.get(k);
-                Material ore = grid[c];
-                Material targetFiller = grid[t];
-                Material newOre = variantFor(ore, targetFiller);
-                move.cells.add(new Cell(c & 15, (c >> 8) + minY, (c >> 4) & 15, ore, fillerHere));
-                move.cells.add(new Cell(t & 15, (t >> 8) + minY, (t >> 4) & 15, targetFiller, newOre));
-            }
-            // Keep the local grid consistent for the next veins of this chunk.
-            for (int k = 0; k < vein.size(); k++) {
-                int c = vein.get(k);
-                int t = targets.get(k);
-                Material ore = grid[c];
-                Material targetFiller = grid[t];
-                grid[t] = variantFor(ore, targetFiller);
-                grid[c] = fillerHere;
+                move.cells.add(new Cell(c & 15, (c >> 8) + minY, (c >> 4) & 15, ores[k], shown[k]));
+                move.cells.add(new Cell(t & 15, (t >> 8) + minY, (t >> 4) & 15, rocks[k], grid[t]));
             }
             return move;
         }
         return null;
+    }
+
+    /**
+     * What clients are shown, computed like {@link ChunkManager} disguises hidden blocks in chunk packets: a hidden
+     * block shows its explicit replacement, else the first natural block next to it (below, above, -x, +x, -z, +z,
+     * within its 16x16x16 section; a hidden block met earlier in the packet's scan counts as its own disguise),
+     * else stone/deepslate/netherrack/end stone. Used to make sure a move changes nothing a client can see.
+     */
+    static final class View {
+        private final Set<Material> fillers;
+        private final Set<Material> hidden;
+        private final Map<Material, Material> explicit;
+        private final boolean smart;
+        private final org.bukkit.World.Environment env;
+        private Material[] before;
+        private Material[] seenBefore;
+        private int minY;
+
+        View(Set<Material> fillers, Set<Material> hidden, Map<Material, Material> explicit, boolean smart,
+             org.bukkit.World.Environment env) {
+            this.fillers = fillers;
+            this.hidden = hidden;
+            this.explicit = explicit;
+            this.smart = smart;
+            this.env = env;
+        }
+
+        /** Tests: the shuffled ores are the hidden blocks, no explicit replacements, overworld. */
+        static View simple(Config.Shuffle s) {
+            Set<Material> fillers = materials(new ArrayList<String>(Compatibility.fillerNames()));
+            return new View(fillers, s.ores, java.util.Collections.<Material, Material>emptyMap(), true,
+                org.bukkit.World.Environment.NORMAL);
+        }
+
+        void start(Material[] grid, int minY) {
+            this.before = grid.clone();
+            this.seenBefore = new Material[grid.length];
+            this.minY = minY;
+        }
+
+        Material seenBefore(int idx) {
+            Material m = seenBefore[idx];
+            if (m == null) {
+                m = seen(before, idx);
+                seenBefore[idx] = m;
+            }
+            return m;
+        }
+
+        Material seen(Material[] g, int idx) {
+            Material m = g[idx];
+            return hidden.contains(m) ? disguise(g, idx, 0) : m;
+        }
+
+        private Material fallback(int worldY) {
+            if (env == org.bukkit.World.Environment.NETHER) return Material.NETHERRACK;
+            if (env == org.bukkit.World.Environment.THE_END) return Material.END_STONE;
+            return worldY <= 0 ? Material.DEEPSLATE : Material.STONE;
+        }
+
+        private Material disguise(Material[] g, int idx, int depth) {
+            Material self = g[idx];
+            Material ex = explicit.get(self);
+            if (ex != null) return ex;
+            int x = idx & 15, z = (idx >> 4) & 15, worldY = (idx >> 8) + minY;
+            Material fb = fallback(worldY);
+            if (!smart) return fb;
+            int ly = worldY & 15;
+            Material r;
+            if (ly > 0 && (r = neighbour(g, idx - 256, true, depth)) != null) return r;
+            if (ly < 15 && idx + 256 < g.length && (r = neighbour(g, idx + 256, false, depth)) != null) return r;
+            if (x > 0 && (r = neighbour(g, idx - 1, true, depth)) != null) return r;
+            if (x < 15 && (r = neighbour(g, idx + 1, false, depth)) != null) return r;
+            if (z > 0 && (r = neighbour(g, idx - 16, true, depth)) != null) return r;
+            if (z < 15 && (r = neighbour(g, idx + 16, false, depth)) != null) return r;
+            return fb;
+        }
+
+        private Material neighbour(Material[] g, int n, boolean earlier, int depth) {
+            if (n < 0 || n >= g.length) return null;
+            Material m = g[n];
+            if (fillers.contains(m)) return m;
+            if (earlier && depth < 16 && hidden.contains(m)) {
+                Material d = disguise(g, n, depth + 1);
+                if (fillers.contains(d)) return d;
+            }
+            return null;
+        }
+
+        /** True when every block within 2 of the moved cells still shows what it showed before any move. */
+        boolean unchangedAround(Material[] grid, List<Integer> from, List<Integer> to, int height) {
+            Set<Integer> checked = new HashSet<Integer>();
+            for (List<Integer> cells : java.util.Arrays.asList(from, to)) {
+                for (int c : cells) {
+                    int cx = c & 15, cz = (c >> 4) & 15, cy = c >> 8;
+                    for (int dy = -2; dy <= 2; dy++) {
+                        int y = cy + dy;
+                        if (y < 0 || y >= height) continue;
+                        for (int dz = -2; dz <= 2; dz++) {
+                            int z = cz + dz;
+                            if (z < 0 || z > 15) continue;
+                            for (int dx = -2; dx <= 2; dx++) {
+                                int x = cx + dx;
+                                if (x < 0 || x > 15) continue;
+                                int i = index(x, y, z);
+                                if (!checked.add(i)) continue;
+                                if (seen(grid, i) != seenBefore(i)) return false;
+                            }
+                        }
+                    }
+                }
+            }
+            return true;
+        }
     }
 
     /** Open cells (air, water, lava) inside the chunk within the vein's height range plus the allowed shift. */

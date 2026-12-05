@@ -9,7 +9,7 @@ AntiXray rewrites chunk and block packets on network threads before they are tra
 ## 1. Project Overview & Current Status
 
 - **Plugin Name:** AntiXray
-- **Current Version:** `1.3.1`
+- **Current Version:** `1.3.2`
 - **Author:** `lHawk_`
 - **Contact Discord:** https://minebuilders.com.br/discord
 - **Status:** Production-Ready (Verified on Minecraft 26.3, Paper & Folia)
@@ -202,7 +202,12 @@ proximity-distance: 16
 
 ## 11. Version History
 
-- **v1.3.1** (Current)
+- **v1.3.2** (Current)
+  - Probe hardening: a block update for a hidden ore is answered in the same packet with the exact block the chunk packet showed (ChunkManager keeps, per chunk, the disguises that differ from the default), so probes see neither a different block nor a delay. Bot test: stone and hidden-ore probes answered in the same order and instant, ore shown as the chunk's granite.
+  - Ore shuffler leaves no trace in chunk diffs: the old place gets exactly the block clients were shown there, and a move is only taken if every block within 2 still shows the same thing (simulated with the same disguise rule). Bot test: 162 rock changes visible when chunks are re-sent with 1.3.1, 0 with 1.3.2.
+  - Shuffler updates are muted only for the exact block state it set, for 2 s (a block broken there meanwhile is sent normally).
+  - Before moving, the shuffler re-checks in the world that the vein and its new place are still surrounded by natural blocks.
+- **v1.3.1**
   - Fix (crash): on Spigot/Paper `runAtChunk` ran the task on the calling thread, so the ore shuffler (since 1.2.0) changed blocks from its worker thread; this could crash the server in `ServerChunkCache.broadcastChangedChunks`. Tasks from other threads now go to the main thread.
   - Fix (leak): block updates made by the ore shuffler are no longer broadcast to players who already have the chunk (they told a client which hidden blocks just became ores). Bot test on freshly sent chunks: 15,384 rock/ore updates with 1.3.0, 0 with 1.3.1.
   - Fix (probe leak): a block update for a hidden ore now shows exactly the disguise the chunk packet used (same neighbour rule, computed on the block's thread a tick later) instead of stone/deepslate by height, so probing clients cannot spot ores by comparing both.

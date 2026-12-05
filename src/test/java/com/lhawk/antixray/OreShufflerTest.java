@@ -175,4 +175,49 @@ class OreShufflerTest {
         assertEquals(Material.STONE, grid[OreShuffler.index(7, 12, 7)]);
         assertEquals(1, count(grid, Material.DIAMOND_ORE));
     }
+
+    @Test
+    void clientsSeeNoDifferenceBeforeAndAfterTheShuffle() {
+        int moved = 0;
+        for (long seed = 1; seed <= 30; seed++) {
+            SplittableRandom r = new SplittableRandom(seed * 7919);
+            Material[] grid = rock(Material.STONE);
+            // Mixed rock: blobs of tuff, granite and deepslate, a few caves and many small veins.
+            Material[] rocks = {Material.TUFF, Material.GRANITE, Material.DEEPSLATE};
+            for (int b = 0; b < 40; b++) {
+                int cx = r.nextInt(16), cy = r.nextInt(H), cz = r.nextInt(16), rad = 1 + r.nextInt(3);
+                Material m = rocks[r.nextInt(rocks.length)];
+                for (int y = Math.max(0, cy - rad); y <= Math.min(H - 1, cy + rad); y++)
+                    for (int z = Math.max(0, cz - rad); z <= Math.min(15, cz + rad); z++)
+                        for (int x = Math.max(0, cx - rad); x <= Math.min(15, cx + rad); x++)
+                            grid[OreShuffler.index(x, y, z)] = m;
+            }
+            for (int c = 0; c < 3; c++) {
+                int cy = 2 + r.nextInt(H - 4), cz = 1 + r.nextInt(14);
+                for (int x = 0; x < 16; x++) grid[OreShuffler.index(x, cy, cz)] = Material.CAVE_AIR;
+            }
+            for (int v = 0; v < 25; v++) {
+                int x = 1 + r.nextInt(14), y = 1 + r.nextInt(H - 2), z = 1 + r.nextInt(14);
+                if (grid[OreShuffler.index(x, y, z)] == Material.CAVE_AIR) continue;
+                grid[OreShuffler.index(x, y, z)] = r.nextBoolean() ? Material.DIAMOND_ORE : Material.GOLD_ORE;
+                if (r.nextBoolean() && grid[OreShuffler.index(x, y + 1, z)] != Material.CAVE_AIR)
+                    grid[OreShuffler.index(x, y + 1, z)] = grid[OreShuffler.index(x, y, z)];
+            }
+            Config.Shuffle s = settings();
+            s.fillers = EnumSet.of(Material.STONE, Material.DEEPSLATE, Material.TUFF, Material.GRANITE);
+            OreShuffler.View before = OreShuffler.View.simple(s);
+            before.start(grid, -64);
+            Material[] shown = new Material[grid.length];
+            for (int i = 0; i < grid.length; i++) shown[i] = before.seen(grid, i);
+            OreShuffler.View view = OreShuffler.View.simple(s);
+            List<OreShuffler.Move> moves = OreShuffler.plan(grid, H, -64, new SplittableRandom(seed), s, false, true, true, view);
+            moved += moves.size();
+            OreShuffler.View after = OreShuffler.View.simple(s);
+            after.start(grid, -64);
+            for (int i = 0; i < grid.length; i++) {
+                assertEquals(shown[i], after.seen(grid, i), "seed " + seed + " block " + i);
+            }
+        }
+        assertTrue(moved > 50, "veins moved: " + moved);
+    }
 }

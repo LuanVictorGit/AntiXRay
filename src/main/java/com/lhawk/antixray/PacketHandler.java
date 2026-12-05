@@ -275,14 +275,14 @@ public class PacketHandler extends PacketListenerAbstract {
      * to send instead.
      *  - Updates made by the ore shuffler are dropped unless the player can see that block: they would tell a
      *    client which hidden blocks just became ores.
-     *  - A hidden ore is held back and its disguise sent a tick later from the block's thread, computed like the
-     *    chunk packet did (the block next to it), so a probe never sees a different block than the chunk showed.
+     *  - A hidden ore is sent as the block the chunk packet showed there (ChunkManager's cache), in the same
+     *    packet, so a probe sees neither a different block nor a delay.
      */
     private int blockUpdate(Player player, World world, int blockId, int x, int y, int z) {
         Compatibility compat = plugin.getCompatibility();
         OreShuffler shuffler = plugin.getOreShuffler();
         boolean ore = compat.isOre(blockId);
-        if (shuffler != null && shuffler.isMuted(world, x, y, z, ore)) {
+        if (shuffler != null && shuffler.isMuted(world, x, y, z, blockId)) {
             if (ore) {
                 trackHidden(player, blockId, x, y, z);
                 return DROP;
@@ -294,8 +294,9 @@ public class PacketHandler extends PacketListenerAbstract {
             if (!plugin.getConfiguration().isSmartReplacement() || compat.hasExplicitReplacement(blockId)) {
                 return compat.getReplacementId(blockId, y, world.getEnvironment());
             }
-            plugin.getBlockManager().sendDisguiseLater(player, x, y, z);
-            return DROP;
+            // Same packet, same block the chunk showed: no delay a probing client could time.
+            int cached = plugin.getChunkManager().cachedDisguise(world, blockId, x, y, z);
+            return cached >= 0 ? cached : compat.getReplacementId(blockId, y, world.getEnvironment());
         }
         if (!compat.isOccluding(blockId)) {
             plugin.getBlockManager().queueExposure(player, x, y, z);

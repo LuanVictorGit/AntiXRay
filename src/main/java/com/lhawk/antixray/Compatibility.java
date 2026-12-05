@@ -101,6 +101,11 @@ public class Compatibility {
         }
     }
 
+    /** Names of the natural blocks used as disguises (shared with the ore shuffler's view of the chunk). */
+    static java.util.Set<String> fillerNames() {
+        return java.util.Collections.unmodifiableSet(FILLERS);
+    }
+
     public int getReplacementId(int stateId, int y, World.Environment env) {
         int explicit = (getInfo(stateId) >>> REPLACEMENT_SHIFT) - 1;
         return explicit >= 0 ? explicit : getReplacementId(y, env);

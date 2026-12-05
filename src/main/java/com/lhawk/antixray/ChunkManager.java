@@ -138,6 +138,9 @@ public class ChunkManager implements Listener {
         List<Long> exposedOres = null;
         List<Long> farOres = null;
         boolean modified = false;
+        int[] disguisePos = new int[64];
+        int[] disguiseId = new int[64];
+        int disguiseCount = 0;
 
         for (int s = 0; s < sections.length; s++) {
             BaseChunk section = sections[s];
@@ -185,7 +188,18 @@ public class ChunkManager implements Listener {
                         if (smart && !compat.hasExplicitReplacement(blockId)) {
                             replacement = surroundingFiller(section, compat, x, y, z);
                         }
-                        if (replacement < 0) replacement = compat.getReplacementId(blockId, worldY, env);
+                        int fallback = compat.getReplacementId(blockId, worldY, env);
+                        if (replacement < 0) replacement = fallback;
+                        if (replacement != fallback) {
+                            // Remember the disguise when it is not the default one, so a later block update for
+                            // this ore shows exactly the same block (PacketHandler), without waiting a tick.
+                            if (disguiseCount == disguisePos.length) {
+                                disguisePos = java.util.Arrays.copyOf(disguisePos, disguiseCount * 2);
+                                disguiseId = java.util.Arrays.copyOf(disguiseId, disguiseCount * 2);
+                            }
+                            disguisePos[disguiseCount] = (s << 12) | (y << 8) | (z << 4) | x;
+                            disguiseId[disguiseCount++] = replacement;
+                        }
                         section.set(x, y, z, replacement);
                         modified = true;
                         blocksHidden.incrementAndGet();
@@ -194,6 +208,7 @@ public class ChunkManager implements Listener {
             }
         }
 
+        borders.setDisguises(java.util.Arrays.copyOf(disguisePos, disguiseCount), java.util.Arrays.copyOf(disguiseId, disguiseCount));
         cache.put(chunkKey(chunkX, chunkZ), borders);
         plugin.getBlockManager().setHiddenOres(player, chunkX, chunkZ, exposedOres, farOres);
         chunksProcessed.incrementAndGet();
@@ -302,7 +317,37 @@ public class ChunkManager implements Listener {
         borderCache.remove(event.getWorld().getUID());
     }
 
+    /**
+     * The block a hidden ore was shown as in the last chunk packet of its chunk (any player), or -1 when that chunk
+     * is not cached. Callers fall back to the default replacement (which is what the chunk used when no entry is
+     * stored) or, on the main thread, to {@link Disguise}.
+     */
+    public int cachedDisguise(World world, int blockId, int x, int y, int z) {
+        Map<Long, ChunkBorders> cache = borderCache.get(world.getUID());
+        if (cache == null) return -1;
+        ChunkBorders borders = cache.get(chunkKey(x >> 4, z >> 4));
+        if (borders == null) return -1;
+        int s = (y >> 4) - (getMinHeight(world) >> 4);
+        int key = (s << 12) | ((y & 15) << 8) | ((z & 15) << 4) | (x & 15);
+        int found = borders.disguise(key);
+        return found >= 0 ? found : plugin.getCompatibility().getReplacementId(blockId, y, world.getEnvironment());
+    }
+
     private static class ChunkBorders {
+        private int[] disguisePos = new int[0];
+        private int[] disguiseId = new int[0];
+
+        void setDisguises(int[] pos, int[] id) {
+            this.disguisePos = pos;
+            this.disguiseId = id;
+        }
+
+        /** Positions are added in scan order (section, y, z, x), so they are sorted. */
+        int disguise(int key) {
+            int i = java.util.Arrays.binarySearch(disguisePos, key);
+            return i >= 0 ? disguiseId[i] : -1;
+        }
+
         private final long[] west;
         private final long[] east;
         private final long[] north;
