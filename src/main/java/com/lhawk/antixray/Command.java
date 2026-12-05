@@ -133,7 +133,8 @@ public class Command implements CommandExecutor, TabCompleter {
         OreShuffler shuffler = plugin.getOreShuffler();
         if (shuffler != null && plugin.getConfiguration().getShuffle().enabled) {
             Text.send(sender, msg("status.shuffle", "chunks", String.valueOf(shuffler.getChunksDone()),
-                "veins", String.valueOf(shuffler.getVeinsMoved()), "queued", String.valueOf(shuffler.getQueued())));
+                "veins", String.valueOf(shuffler.getVeinsMoved()), "queued", String.valueOf(shuffler.getQueued()),
+                "main", String.format(Locale.ROOT, "%.2f", shuffler.getMainMillisPerSecond())));
         }
         Text.send(sender, msg(d.enabled ? "status.detection-on" : "status.detection-off",
             "alerts", String.valueOf(plugin.getMiningMonitor().getAlertsSent())));

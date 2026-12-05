@@ -68,6 +68,9 @@ final class OreShuffler implements Listener {
     private final AtomicLong chunksDone = new AtomicLong();
     private final AtomicLong veinsMoved = new AtomicLong();
     private final AtomicInteger inFlight = new AtomicInteger();
+    /** Time spent on the main/region threads (chunk copy + block changes), for /antixray status. */
+    private final AtomicLong mainNanos = new AtomicLong();
+    private final long startedAt = System.nanoTime();
     /** Chunks waiting for a neighbour: [worldMost, worldLeast, x, z, dueMillis, attempt]. */
     private final ConcurrentLinkedQueue<long[]> retries = new ConcurrentLinkedQueue<long[]>();
     private static final long RETRY_MILLIS = 10_000L;
@@ -83,6 +86,12 @@ final class OreShuffler implements Listener {
     long getChunksDone() { return chunksDone.get(); }
     long getVeinsMoved() { return veinsMoved.get(); }
     int getQueued() { return queue.size() + inFlight.get(); }
+
+    /** Main/region thread work in milliseconds per second since the plugin started. */
+    double getMainMillisPerSecond() {
+        double seconds = (System.nanoTime() - startedAt) / 1_000_000_000.0;
+        return seconds <= 0 ? 0 : mainNanos.get() / 1_000_000.0 / seconds;
+    }
 
     void shutdown() {
         worker.shutdownNow();
@@ -144,6 +153,15 @@ final class OreShuffler implements Listener {
     }
 
     private void snapshot(World world, int cx, int cz, int attempt) {
+        long start = System.nanoTime();
+        try {
+            takeSnapshot(world, cx, cz, attempt);
+        } finally {
+            mainNanos.addAndGet(System.nanoTime() - start);
+        }
+    }
+
+    private void takeSnapshot(World world, int cx, int cz, int attempt) {
         try {
             if (!world.isChunkLoaded(cx, cz)) {
                 done(world, cx, cz);
@@ -184,6 +202,15 @@ final class OreShuffler implements Listener {
     }
 
     private void apply(World world, int cx, int cz, List<Move> moves, int attempt) {
+        long start = System.nanoTime();
+        try {
+            applyMoves(world, cx, cz, moves, attempt);
+        } finally {
+            mainNanos.addAndGet(System.nanoTime() - start);
+        }
+    }
+
+    private void applyMoves(World world, int cx, int cz, List<Move> moves, int attempt) {
         try {
             if (moves == null || !world.isChunkLoaded(cx, cz)) return;
             Chunk chunk = world.getChunkAt(cx, cz);

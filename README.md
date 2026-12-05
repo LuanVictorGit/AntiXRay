@@ -9,7 +9,7 @@ AntiXray rewrites chunk and block packets on network threads before they are tra
 ## 1. Project Overview & Current Status
 
 - **Plugin Name:** AntiXray
-- **Current Version:** `1.2.1`
+- **Current Version:** `1.2.2`
 - **Author:** `lHawk_`
 - **Contact Discord:** https://minebuilders.com.br/discord
 - **Status:** Production-Ready (Verified on Minecraft 26.3, Paper & Folia)
@@ -199,7 +199,9 @@ proximity-distance: 16
 
 ## 11. Version History
 
-- **v1.2.1** (Current)
+- **v1.2.2** (Current)
+  - `/antixray status` shows the ore shuffler's main thread cost (chunk copy + block changes, ms per second).
+- **v1.2.1**
   - Ore shuffle journal is optional (`ore-shuffle.journal`, off by default): it took about 20 KB per chunk.
 - **v1.2.0**
   - Ore Shuffler (`ore-shuffle` section, off by default): moves enclosed veins once per chunk so "Ore Sim" style seed predictions miss them in old chunks. Tested with a real server seed: 267/267 diamonds at predicted spots before, only exposed veins left after (13/267, all in veins touching air).
