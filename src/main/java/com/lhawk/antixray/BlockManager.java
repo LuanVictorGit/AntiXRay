@@ -4,6 +4,7 @@ import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.util.Vector3i;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerBlockChange;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockState;
@@ -14,15 +15,19 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.BlockBreakEvent;
+import org.bukkit.event.block.BlockBurnEvent;
+import org.bukkit.event.block.BlockFadeEvent;
 import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -179,6 +184,8 @@ public class BlockManager implements Listener {
             }
             addHiddenOre(player, block.getX(), block.getY(), block.getZ(), far);
             Location eye = player.getEyeLocation();
+            debug("revealToViewers " + block.getType() + " " + block.getLocation().toVector() + " to " + player.getName()
+                + " eye=" + eye.toVector() + " visibility=" + sight.visibility(eye.getX(), eye.getY(), eye.getZ(), block.getX(), block.getY(), block.getZ()));
             if (distanceSq <= distance * distance
                 && sight.visibility(eye.getX(), eye.getY(), eye.getZ(), block.getX(), block.getY(), block.getZ()) == Sight.VISIBLE) {
                 revealToPlayer(player, block);
@@ -202,6 +209,8 @@ public class BlockManager implements Listener {
         int range = farDistance;
         int showSq = distance * distance;
         int farSq = farDistance * farDistance;
+        // Far (long-range) blocks are checked every other run: they are few, but their rays are long.
+        boolean checkFar = (++data.sightRuns & 1) == 0;
 
         for (int cx = (px - range) >> 4; cx <= (px + range) >> 4; cx++) {
             for (int cz = (pz - range) >> 4; cz <= (pz + range) >> 4; cz++) {
@@ -220,7 +229,7 @@ public class BlockManager implements Listener {
                     // Already shown: the player has seen it, re-checking the line of sight every step only costs CPU.
                     if (chunk.revealed.contains(pos)) continue;
                     int distSq = dx * dx + dy * dy + dz * dz;
-                    if (distSq > showSq && (distSq > farSq || !chunk.far.contains(pos))) continue;
+                    if (distSq > showSq && (!checkFar || distSq > farSq || !chunk.far.contains(pos))) continue;
 
                     Block block = world.getBlockAt(x, y, z);
                     if (!plugin.getCompatibility().isOre(block.getType())) {
@@ -379,6 +388,33 @@ public class BlockManager implements Listener {
         }
     }
 
+    /** Falling sand/gravel leaving, endermen taking blocks, ravagers, silverfish... */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onEntityChangeBlock(EntityChangeBlockEvent event) {
+        Material to;
+        try {
+            to = event.getBlockData().getMaterial();
+        } catch (Throwable t) {
+            to = event.getTo();
+        }
+        if (!plugin.getCompatibility().isOccluding(to)) {
+            revealNeighbors(Collections.singletonList(event.getBlock()), true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBlockBurn(BlockBurnEvent event) {
+        revealNeighbors(Collections.singletonList(event.getBlock()), true);
+    }
+
+    /** Ice melting, snow fading, coral dying, frosted ice... */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBlockFade(BlockFadeEvent event) {
+        if (!plugin.getCompatibility().isOccluding(event.getNewState().getType())) {
+            revealNeighbors(Collections.singletonList(event.getBlock()), true);
+        }
+    }
+
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onEntityExplode(EntityExplodeEvent event) {
         revealNeighbors(event.blockList(), true);
@@ -399,8 +435,13 @@ public class BlockManager implements Listener {
         revealNeighbors(event.getBlocks(), false);
     }
 
+    private void debug(String message) {
+        if (plugin.getConfiguration().isDebug()) plugin.getLogger().info("[debug] " + message);
+    }
+
     private void revealNeighbors(List<Block> blocks, boolean removed) {
         if (blocks.isEmpty()) return;
+        debug("revealNeighbors " + blocks.size() + " first=" + blocks.get(0).getLocation().toVector() + " removed=" + removed);
         World world = blocks.get(0).getWorld();
         if (!plugin.getConfiguration().isWorldProtected(world)) return;
 
@@ -441,6 +482,7 @@ public class BlockManager implements Listener {
         final ConcurrentMap<Long, ChunkOres> chunks = new ConcurrentHashMap<Long, ChunkOres>();
         final AtomicInteger version = new AtomicInteger();
         volatile UUID worldId;
+        int sightRuns;
         volatile long lastProximityCheck;
         volatile int lastCheckVersion = -1;
         World lastCheckWorld;

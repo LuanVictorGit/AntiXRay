@@ -9,7 +9,7 @@ AntiXray rewrites chunk and block packets on network threads before they are tra
 ## 1. Project Overview & Current Status
 
 - **Plugin Name:** AntiXray
-- **Current Version:** `1.1.3`
+- **Current Version:** `1.1.4`
 - **Author:** `lHawk_`
 - **Contact Discord:** https://minebuilders.com.br/discord
 - **Status:** Production-Ready (Verified on Minecraft 26.3, Paper & Folia)
@@ -196,7 +196,14 @@ proximity-distance: 16
 
 ## 11. Version History
 
-- **v1.1.3** (Current)
+- **v1.1.4** (Current)
+  - Storage blocks hidden by default: barrels, ender chests, shulker boxes and copper chests (block entities stripped).
+  - Mineral blocks, mossy cobblestone and storage moved to the long-range list; `long-range-distance` 64; far blocks checked every other run.
+  - Ores whose open side faces a chunk not sent yet are tracked as exposed (no more ores in plain sight stuck as stone).
+  - Falling sand/gravel, endermen, fire and fading blocks reveal the ores they expose.
+  - Detection counts filler at any height by default (`filler-max-y: 320`), avoiding false alerts on mountain emeralds.
+  - `debug` option (logs reveal decisions).
+- **v1.1.3**
   - `/antixray status` shows the measured cost: ms per chunk (network threads) and line of sight ms per second (main thread).
 - **v1.1.2**
   - Line of sight re-checked every 5 ticks, so blocks in plain sight appear after teleports even when standing still.

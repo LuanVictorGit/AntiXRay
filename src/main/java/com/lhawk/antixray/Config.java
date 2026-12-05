@@ -29,6 +29,7 @@ public class Config {
     private volatile Set<String> longRangeBlocks = Collections.emptySet();
     private volatile boolean hideBlockEntities;
     private volatile boolean smartReplacement;
+    private volatile boolean debug;
     private volatile Detection detection = new Detection();
 
     public Config(AntiXray plugin) {
@@ -66,6 +67,7 @@ public class Config {
         this.longRangeBlocks = blockSet(c.getStringList("long-range-blocks"));
         this.hideBlockEntities = c.getBoolean("hide-block-entities", true);
         this.smartReplacement = c.getBoolean("smart-replacement", true);
+        this.debug = c.getBoolean("debug", false);
         this.detection = loadDetection(c.getConfigurationSection("detection"));
     }
 
@@ -115,7 +117,7 @@ public class Config {
         d.windowMillis = Math.max(1, s.getInt("window-minutes", 20)) * 60_000L;
         d.veinRadius = Math.max(1, Math.min(8, s.getInt("vein-radius", 4)));
         d.cooldownMillis = Math.max(0, s.getInt("alert-cooldown-minutes", 5)) * 60_000L;
-        d.fillerMaxY = s.getInt("filler-max-y", 60);
+        d.fillerMaxY = s.getInt("filler-max-y", 320);
         d.fillerBlocks = blockSet(s.getStringList("filler-blocks"));
         d.logToFile = s.getBoolean("log-to-file", true);
         d.alertConsole = s.getBoolean("alert-console", true);
@@ -190,6 +192,7 @@ public class Config {
     public int getMaxRevealDistance() { return getLongRangeDistance(); }
     public boolean isHideBlockEntities() { return hideBlockEntities; }
     public boolean isSmartReplacement() { return smartReplacement; }
+    public boolean isDebug() { return debug; }
     public Detection getDetection() { return detection; }
 
     static final class Detection {
@@ -197,7 +200,7 @@ public class Config {
         long windowMillis = 20 * 60_000L;
         int veinRadius = 4;
         long cooldownMillis = 5 * 60_000L;
-        int fillerMaxY = 60;
+        int fillerMaxY = 320;
         boolean logToFile = true;
         boolean alertConsole = true;
         Set<String> fillerBlocks = Collections.emptySet();

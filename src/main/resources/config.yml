@@ -56,13 +56,17 @@ hidden-blocks:
   - DETECTOR_RAIL=AIR
   - ACTIVATOR_RAIL=AIR
   - COBWEB=AIR
+  - BARREL
+  - ENDER_CHEST=AIR
+  - '*SHULKER_BOX=AIR'
+  - '*COPPER_CHEST=AIR'
 
 # Maximum distance (in blocks, up to 64) at which exposed hidden blocks are shown while in line of sight.
 proximity-distance: 16
 
-# Blocks that are few but stand out when missing (chests, spawners, rails...) are shown in line of sight from
-# further away (up to 96). Still only when nothing blocks the view, so hacks cannot see them through walls.
-long-range-distance: 48
+# Blocks that are few but stand out when missing (chests, storage, spawners, rails, mineral blocks...) are
+# shown in line of sight from further away (up to 96). Still only when nothing blocks the view, so hacks cannot see them through walls.
+long-range-distance: 64
 long-range-blocks:
   - CHEST
   - TRAPPED_CHEST
@@ -74,6 +78,18 @@ long-range-blocks:
   - DETECTOR_RAIL
   - ACTIVATOR_RAIL
   - COBWEB
+  - BARREL
+  - ENDER_CHEST
+  - '*SHULKER_BOX'
+  - '*COPPER_CHEST'
+  - MOSSY_COBBLESTONE
+  - IRON_BLOCK
+  - GOLD_BLOCK
+  - DIAMOND_BLOCK
+  - EMERALD_BLOCK
+  - LAPIS_BLOCK
+  - REDSTONE_BLOCK
+  - NETHERITE_BLOCK
 
 # Also remove hidden chests/spawners/vaults from the block entity list of the chunk packet and drop the
 # packets that point at them (spawner mob data, chest lid animation, spawner particles). Without this,
@@ -95,8 +111,8 @@ detection:
   vein-radius: 4
   # Minutes before the same player/ore alert can be repeated.
   alert-cooldown-minutes: 5
-  # Filler blocks only count below this Y in the overworld (building on the surface is not mining).
-  filler-max-y: 60
+  # Filler blocks only count at or below this Y (320 = any height, so mountain mining for emeralds counts).
+  filler-max-y: 320
   alert-console: true
   # Writes every alert to plugins/AntiXray/alerts.log.
   log-to-file: true

@@ -252,9 +252,14 @@ public class ChunkManager implements Listener {
         return section != null && !section.isEmpty() && plugin.getCompatibility().isOccluding(section.getBlockId(x, y, z));
     }
 
+    /**
+     * A neighbour chunk that was not seen yet counts as open: the ore is then tracked as exposed and the line of
+     * sight check (which reads the real world) decides. Counting it as closed would leave an ore in plain sight
+     * disguised forever when its only open side faces a chunk sent later.
+     */
     private boolean isNeighborOccluding(Map<Long, ChunkBorders> cache, int chunkX, int chunkZ, int s, int x, int y, int z) {
         ChunkBorders borders = cache.get(chunkKey(chunkX, chunkZ));
-        return borders == null || borders.isOccluding(s, x, y, z);
+        return borders != null && borders.isOccluding(s, x, y, z);
     }
 
     private Map<Long, ChunkBorders> getBorderCache(World world) {

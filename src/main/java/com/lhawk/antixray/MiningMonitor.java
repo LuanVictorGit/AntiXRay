@@ -104,7 +104,7 @@ final class MiningMonitor implements Listener {
             }
         }
         boolean filler = group == null && d.fillerBlocks.contains(name)
-            && (world.getEnvironment() != World.Environment.NORMAL || block.getY() <= d.fillerMaxY);
+            && block.getY() <= d.fillerMaxY;
         if (group == null && !filler) {
             remember(player, block);
             return;
