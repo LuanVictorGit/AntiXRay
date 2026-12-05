@@ -9,7 +9,7 @@ AntiXray rewrites chunk and block packets on network threads before they are tra
 ## 1. Project Overview & Current Status
 
 - **Plugin Name:** AntiXray
-- **Current Version:** `1.4.1`
+- **Current Version:** `1.4.2`
 - **Author:** `lHawk_`
 - **Contact Discord:** https://minebuilders.com.br/discord
 - **Status:** Production-Ready (Verified on Minecraft 26.3, Paper & Folia)
@@ -202,7 +202,9 @@ proximity-distance: 16
 
 ## 11. Version History
 
-- **v1.4.1** (Current)
+- **v1.4.2** (Current)
+  - Ore blocks players place (silk touch) are recorded in the chunk (`antixray:placed_ores`): a vein with one of them is never moved or removed, and no vein lands on one, so a wall or pile of ores in a build is never taken for a cave vein.
+- **v1.4.1**
   - A vein that touches only natural blocks and no plain rock (a pocket of bedrock, clay, gravel) is no longer taken for a build.
 - **v1.4.0**
   - **Seed spots:** `plugins/AntiXray/seed-spots/<world>.bin` lists the ore cells of the chunks generated before feature-seeds were randomised, extracted with `tools/SeedSpotsExtract.java` from a copy of the region files taken before the first shuffle (`java tools/SeedSpotsExtract.java <region dir> <world>.bin diamond_ore,deepslate_diamond_ore,...`). No ore is ever moved into one of those cells, and every time a chunk loads, an ore found on one is moved away (or turned into the rock clients were shown when there is no room), even in chunks shuffled before. Loaded in the background (~1 s for 176k chunks); `/antixray status` shows the counts. The file is a map of the original ores: never publish it.

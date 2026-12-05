@@ -357,4 +357,18 @@ class OreShufflerTest {
             assertFalse(s.ores.contains(grid[c]), around.name());
         }
     }
+
+    @Test
+    void oreAPlayerPlacedIsNeverMoved() {
+        Config.Shuffle s = settings();
+        Material[] grid = rock(Material.STONE);
+        int c = OreShuffler.index(7, 10, 7);
+        grid[c] = Material.DIAMOND_ORE;
+        OreShuffler.View view = OreShuffler.View.simple(s);
+        int[] cell = spots(java.util.Collections.singletonList(c), -64);
+        view.seedSpots(cell, -64, H, false); // even on a seed spot
+        view.placed(cell, -64, H);
+        assertEquals(0, OreShuffler.plan(grid, H, -64, new SplittableRandom(4), s, false, true, true, view).size());
+        assertEquals(Material.DIAMOND_ORE, grid[c]);
+    }
 }

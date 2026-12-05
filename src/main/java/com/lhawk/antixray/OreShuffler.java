@@ -10,6 +10,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.world.ChunkLoadEvent;
 import org.bukkit.persistence.PersistentDataType;
 
@@ -124,6 +125,7 @@ final class OreShuffler implements Listener {
     OreShuffler(AntiXray plugin) {
         this.plugin = plugin;
         this.key = new NamespacedKey(plugin, "ores_shuffled_3");
+        this.placedKey = new NamespacedKey(plugin, "placed_ores");
         Scheduling.repeat(plugin, this::drain, 1L);
     }
 
@@ -134,6 +136,9 @@ final class OreShuffler implements Listener {
     long getSeedVeinsMoved() { return seedVeinsMoved.get(); }
     long getSeedVeinsRemoved() { return seedVeinsRemoved.get(); }
 
+    /** Ore blocks players placed (silk touch), per chunk: never moved, never a destination. */
+    private static final int MAX_PLACED = 4096;
+    private final NamespacedKey placedKey;
     private final AtomicLong seedVeinsMoved = new AtomicLong();
     private final AtomicLong seedVeinsRemoved = new AtomicLong();
 
@@ -205,6 +210,29 @@ final class OreShuffler implements Listener {
         enqueue(event.getWorld(), event.getChunk().getX(), event.getChunk().getZ());
     }
 
+    /** A player placed an ore block: remember it so a build is never taken for a natural vein. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlace(BlockPlaceEvent event) {
+        Config.Shuffle s = plugin.getConfiguration().getShuffle();
+        Block block = event.getBlockPlaced();
+        if (!s.enabled || !s.isWorld(block.getWorld()) || !s.ores.contains(block.getType())) return;
+        try {
+            org.bukkit.persistence.PersistentDataContainer pdc = block.getChunk().getPersistentDataContainer();
+            int[] old = pdc.get(placedKey, PersistentDataType.INTEGER_ARRAY);
+            int cell = (block.getY() << 8) | ((block.getZ() & 15) << 4) | (block.getX() & 15);
+            if (old != null) {
+                for (int c : old) if (c == cell) return;
+            }
+            int keep = old == null ? 0 : Math.min(old.length, MAX_PLACED - 1);
+            int[] cells = new int[keep + 1];
+            if (keep > 0) System.arraycopy(old, old.length - keep, cells, 0, keep);
+            cells[keep] = cell;
+            pdc.set(placedKey, PersistentDataType.INTEGER_ARRAY, cells);
+        } catch (Throwable t) {
+            logError(t);
+        }
+    }
+
     private void enqueue(World world, int x, int z) {
         enqueue(world, x, z, 0);
     }
@@ -270,11 +298,12 @@ final class OreShuffler implements Listener {
             int minY = world.getMinHeight();
             int maxY = world.getMaxHeight();
             int[] spots = plugin.getSeedSpots() != null ? plugin.getSeedSpots().get(world, cx, cz) : new int[0];
+            int[] placed = chunk.getPersistentDataContainer().get(placedKey, PersistentDataType.INTEGER_ARRAY);
             boolean seedPass = false;
             if (mark != null && (mark == FULL || (mark == DONE && !exposedAllowed))) {
                 // Already shuffled: only an ore sitting where the seed puts one (left there, or landed there by
                 // chance in an earlier pass) needs moving.
-                if (!oreOnSeedSpot(chunk, spots, settings, minY, maxY)) {
+                if (!oreOnSeedSpot(chunk, spots, placed, settings, minY, maxY)) {
                     done(world, cx, cz);
                     return;
                 }
@@ -289,6 +318,7 @@ final class OreShuffler implements Listener {
             ChunkSnapshot snap = chunk.getChunkSnapshot(false, false, false);
             View view = productionView(world);
             view.seedSpots(spots, minY, maxY - minY, seedPass);
+            view.placed(placed, minY, maxY - minY);
             // Only a client that already has this chunk could compare it before/after the shuffle: when no player
             // is within view distance of it, any destination is fine (every vein gets moved).
             view.strict = anyPlayerHasChunk(world, cx, cz);
@@ -316,8 +346,11 @@ final class OreShuffler implements Listener {
     }
 
     /** True when one of the shuffled ores sits on one of the chunk's seed spots. */
-    private static boolean oreOnSeedSpot(Chunk chunk, int[] spots, Config.Shuffle s, int minY, int maxY) {
+    private static boolean oreOnSeedSpot(Chunk chunk, int[] spots, int[] placed, Config.Shuffle s, int minY, int maxY) {
+        Set<Integer> own = new HashSet<Integer>();
+        if (placed != null) for (int c : placed) own.add(c);
         for (int cell : spots) {
+            if (own.contains(cell)) continue; // a player put it there
             int y = SeedSpots.y(cell);
             if (y < minY || y >= maxY) continue;
             if (s.ores.contains(chunk.getBlock(SeedSpots.x(cell), y, SeedSpots.z(cell)).getType())) return true;
@@ -636,6 +669,7 @@ final class OreShuffler implements Listener {
             }
             if (!movable || vein.size() > 64) continue;
             if (borderOnly && outside.isEmpty()) continue;
+            if (view.touchesPlaced(vein)) continue; // placed by a player: a build
             boolean onSpot = view.touchesSeedSpot(vein);
             if (view.seedOnly && !onSpot) continue;
             Set<Integer> veinSet = new HashSet<Integer>(vein);
@@ -861,6 +895,23 @@ final class OreShuffler implements Listener {
             }
         }
 
+        private boolean[] placedCells;
+
+        void placed(int[] cells, int minY, int height) {
+            if (cells == null || cells.length == 0) return;
+            placedCells = new boolean[16 * 16 * height];
+            for (int cell : cells) {
+                int y = SeedSpots.y(cell) - minY;
+                if (y >= 0 && y < height) placedCells[index(SeedSpots.x(cell), y, SeedSpots.z(cell))] = true;
+            }
+        }
+
+        boolean touchesPlaced(List<Integer> vein) {
+            if (placedCells == null) return false;
+            for (int c : vein) if (c < placedCells.length && placedCells[c]) return true;
+            return false;
+        }
+
         boolean touchesSeedSpot(List<Integer> vein) {
             if (seedCells == null) return false;
             for (int c : vein) if (c < seedCells.length && seedCells[c]) return true;
@@ -891,7 +942,8 @@ final class OreShuffler implements Listener {
 
         /** An ore was here when the plan started (its seed spot, on a first pass): never a destination. */
         boolean wasOre(int idx, Config.Shuffle s) {
-            return (before != null && s.ores.contains(before[idx])) || (seedCells != null && idx < seedCells.length && seedCells[idx]);
+            return (before != null && s.ores.contains(before[idx])) || (seedCells != null && idx < seedCells.length && seedCells[idx])
+                || (placedCells != null && idx < placedCells.length && placedCells[idx]);
         }
 
         Material seenBefore(int idx) {

@@ -3,3 +3,6 @@ target/
 .idea/
 *.iml
 .vscode/
+# Seed spots are a map of the original ores: never commit them
+*.bin
+seed-spots/
