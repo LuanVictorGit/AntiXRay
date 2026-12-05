@@ -184,8 +184,10 @@ public class BlockManager implements Listener {
             }
             addHiddenOre(player, block.getX(), block.getY(), block.getZ(), far);
             Location eye = player.getEyeLocation();
-            debug("revealToViewers " + block.getType() + " " + block.getLocation().toVector() + " to " + player.getName()
-                + " eye=" + eye.toVector() + " visibility=" + sight.visibility(eye.getX(), eye.getY(), eye.getZ(), block.getX(), block.getY(), block.getZ()));
+            if (plugin.getConfiguration().isDebug()) {
+                debug("revealToViewers " + block.getType() + " " + block.getLocation().toVector() + " to " + player.getName()
+                    + " eye=" + eye.toVector() + " visibility=" + sight.visibility(eye.getX(), eye.getY(), eye.getZ(), block.getX(), block.getY(), block.getZ()));
+            }
             if (distanceSq <= distance * distance
                 && sight.visibility(eye.getX(), eye.getY(), eye.getZ(), block.getX(), block.getY(), block.getZ()) == Sight.VISIBLE) {
                 revealToPlayer(player, block);
@@ -193,11 +195,12 @@ public class BlockManager implements Listener {
         }
     }
 
-    private void updateVisibility(Player player, Location loc, PlayerData data) {
+    /** Returns false when this run skipped the long-range blocks (so another run is still owed). */
+    private boolean updateVisibility(Player player, Location loc, PlayerData data) {
         int distance = plugin.getConfiguration().getProximityDistance();
         int farDistance = plugin.getConfiguration().getLongRangeDistance();
         World world = loc.getWorld();
-        if (distance <= 0 || world == null) return;
+        if (distance <= 0 || world == null) return true;
 
         Sight sight = new Sight(world, plugin.getCompatibility());
         double eyeX = loc.getX();
@@ -210,7 +213,7 @@ public class BlockManager implements Listener {
         int showSq = distance * distance;
         int farSq = farDistance * farDistance;
         // Far (long-range) blocks are checked every other run: they are few, but their rays are long.
-        boolean checkFar = (++data.sightRuns & 1) == 0;
+        boolean checkFar = farDistance <= distance || (++data.sightRuns & 1) == 0;
 
         for (int cx = (px - range) >> 4; cx <= (px + range) >> 4; cx++) {
             for (int cz = (pz - range) >> 4; cz <= (pz + range) >> 4; cz++) {
@@ -250,6 +253,7 @@ public class BlockManager implements Listener {
                 }
             }
         }
+        return checkFar;
     }
 
     private void revealToPlayer(Player player, Block block) {
@@ -343,7 +347,10 @@ public class BlockManager implements Listener {
 
         long start = System.nanoTime();
         try {
-            updateVisibility(player, to, data);
+            if (!updateVisibility(player, to, data)) {
+                // Long-range blocks were skipped this time: make the next tick run again even if nothing moves.
+                data.lastCheckVersion = -1;
+            }
         } catch (Throwable t) {
             if (!errorLogged) {
                 errorLogged = true;
@@ -441,7 +448,9 @@ public class BlockManager implements Listener {
 
     private void revealNeighbors(List<Block> blocks, boolean removed) {
         if (blocks.isEmpty()) return;
-        debug("revealNeighbors " + blocks.size() + " first=" + blocks.get(0).getLocation().toVector() + " removed=" + removed);
+        if (plugin.getConfiguration().isDebug()) {
+            debug("revealNeighbors " + blocks.size() + " first=" + blocks.get(0).getLocation().toVector() + " removed=" + removed);
+        }
         World world = blocks.get(0).getWorld();
         if (!plugin.getConfiguration().isWorldProtected(world)) return;
 

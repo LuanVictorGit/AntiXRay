@@ -9,7 +9,7 @@ AntiXray rewrites chunk and block packets on network threads before they are tra
 ## 1. Project Overview & Current Status
 
 - **Plugin Name:** AntiXray
-- **Current Version:** `1.1.4`
+- **Current Version:** `1.1.5`
 - **Author:** `lHawk_`
 - **Contact Discord:** https://minebuilders.com.br/discord
 - **Status:** Production-Ready (Verified on Minecraft 26.3, Paper & Folia)
@@ -196,7 +196,10 @@ proximity-distance: 16
 
 ## 11. Version History
 
-- **v1.1.4** (Current)
+- **v1.1.5** (Current)
+  - Fix: a run that skips long-range blocks forces another run on the next tick, so chests/storage between the ore and long-range distances always appear for a player standing still after a teleport.
+  - Debug text only built when `debug` is on; chunk border cache raised to 6144 chunks per world.
+- **v1.1.4**
   - Storage blocks hidden by default: barrels, ender chests, shulker boxes and copper chests (block entities stripped).
   - Mineral blocks, mossy cobblestone and storage moved to the long-range list; `long-range-distance` 64; far blocks checked every other run.
   - Ores whose open side faces a chunk not sent yet are tracked as exposed (no more ores in plain sight stuck as stone).

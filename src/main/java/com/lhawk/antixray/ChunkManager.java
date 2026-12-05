@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 public class ChunkManager implements Listener {
 
-    private static final int MAX_CACHED_CHUNKS = 2048;
+    private static final int MAX_CACHED_CHUNKS = 6144;
 
     private final AntiXray plugin;
     private final AtomicLong chunksProcessed = new AtomicLong();
