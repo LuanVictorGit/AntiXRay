@@ -35,6 +35,7 @@ public class ChunkManager implements Listener {
     private final AtomicLong chunksProcessed = new AtomicLong();
     private final AtomicLong chunksModified = new AtomicLong();
     private final AtomicLong blocksHidden = new AtomicLong();
+    private final AtomicLong processingNanos = new AtomicLong();
     private final Map<UUID, Map<Long, ChunkBorders>> borderCache = new ConcurrentHashMap<UUID, Map<Long, ChunkBorders>>();
 
     public ChunkManager(AntiXray plugin) {
@@ -44,18 +45,28 @@ public class ChunkManager implements Listener {
     public long getChunksProcessed() { return chunksProcessed.get(); }
     public long getChunksModified() { return chunksModified.get(); }
     public long getBlocksHidden() { return blocksHidden.get(); }
+    /** Average time spent rewriting one chunk packet, in milliseconds (network threads). */
+    public double getAverageChunkMillis() {
+        long chunks = chunksProcessed.get();
+        return chunks == 0 ? 0 : processingNanos.get() / 1_000_000.0 / chunks;
+    }
 
     public boolean processChunk(Player player, WrapperPlayServerChunkData wrapper) {
-        Column column = wrapper.getColumn();
-        if (column == null) return false;
-        BaseChunk[] sections = column.getChunks();
-        Column stripped = stripBlockEntities(player.getWorld(), column, sections);
-        boolean modified = processColumn(player, column.getX(), column.getZ(), sections);
-        if (stripped != null) {
-            wrapper.setColumn(stripped);
-            return true;
+        long start = System.nanoTime();
+        try {
+            Column column = wrapper.getColumn();
+            if (column == null) return false;
+            BaseChunk[] sections = column.getChunks();
+            Column stripped = stripBlockEntities(player.getWorld(), column, sections);
+            boolean modified = processColumn(player, column.getX(), column.getZ(), sections);
+            if (stripped != null) {
+                wrapper.setColumn(stripped);
+                return true;
+            }
+            return modified;
+        } finally {
+            processingNanos.addAndGet(System.nanoTime() - start);
         }
-        return modified;
     }
 
     public boolean processChunkBulk(Player player, WrapperPlayServerChunkDataBulk bulk) {

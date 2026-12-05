@@ -163,6 +163,7 @@ messages:
     blocks: '<gray>Blocks hidden: <white>{blocks}</white></gray>'
     entities: '<gray>Entities hidden now: <white>{entities}</white></gray>'
     players: '<gray>Players tracked: <white>{players}</white></gray>'
+    cost: '<gray>Cost: <white>{chunk}</white> ms per chunk (network threads) · line of sight <white>{sight}</white> ms per second (main thread)</gray>'
     detection-on: '<gray>X-ray detection: <green>on</green> (alerts sent: <white>{alerts}</white>)</gray>'
     detection-off: '<gray>X-ray detection: <red>off</red></gray>'
   check:

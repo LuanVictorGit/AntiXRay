@@ -41,6 +41,8 @@ public class BlockManager implements Listener {
     private final AntiXray plugin;
     private final Map<UUID, PlayerData> players = new ConcurrentHashMap<UUID, PlayerData>();
     private volatile boolean errorLogged;
+    private final java.util.concurrent.atomic.AtomicLong sightNanos = new java.util.concurrent.atomic.AtomicLong();
+    private final long startedAt = System.nanoTime();
 
     public BlockManager(AntiXray plugin) {
         this.plugin = plugin;
@@ -330,6 +332,7 @@ public class BlockManager implements Listener {
         data.lastCheckY = to.getY();
         data.lastCheckZ = to.getZ();
 
+        long start = System.nanoTime();
         try {
             updateVisibility(player, to, data);
         } catch (Throwable t) {
@@ -337,7 +340,15 @@ public class BlockManager implements Listener {
                 errorLogged = true;
                 plugin.getLogger().log(Level.WARNING, "Could not update hidden blocks for " + player.getName(), t);
             }
+        } finally {
+            sightNanos.addAndGet(System.nanoTime() - start);
         }
+    }
+
+    /** Line of sight work on the main/region threads, in milliseconds per second since the plugin started. */
+    public double getSightMillisPerSecond() {
+        double seconds = (System.nanoTime() - startedAt) / 1_000_000_000.0;
+        return seconds <= 0 ? 0 : sightNanos.get() / 1_000_000.0 / seconds;
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

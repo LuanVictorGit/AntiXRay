@@ -9,7 +9,7 @@ AntiXray rewrites chunk and block packets on network threads before they are tra
 ## 1. Project Overview & Current Status
 
 - **Plugin Name:** AntiXray
-- **Current Version:** `1.1.2`
+- **Current Version:** `1.1.3`
 - **Author:** `lHawk_`
 - **Contact Discord:** https://minebuilders.com.br/discord
 - **Status:** Production-Ready (Verified on Minecraft 26.3, Paper & Folia)
@@ -196,7 +196,9 @@ proximity-distance: 16
 
 ## 11. Version History
 
-- **v1.1.2** (Current)
+- **v1.1.3** (Current)
+  - `/antixray status` shows the measured cost: ms per chunk (network threads) and line of sight ms per second (main thread).
+- **v1.1.2**
   - Line of sight re-checked every 5 ticks, so blocks in plain sight appear after teleports even when standing still.
   - Player data kept per world (chunks of the new world can arrive before the world change event).
   - Chunks re-sent to online players on enable/reload.

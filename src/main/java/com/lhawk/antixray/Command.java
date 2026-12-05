@@ -127,6 +127,9 @@ public class Command implements CommandExecutor, TabCompleter {
         Text.send(sender, msg("status.entities", "entities",
             entityHider != null ? String.valueOf(entityHider.getHiddenCount()) : "-"));
         Text.send(sender, msg("status.players", "players", String.valueOf(plugin.getBlockManager().getCachedPlayerCount())));
+        Text.send(sender, msg("status.cost",
+            "chunk", String.format(Locale.ROOT, "%.3f", chunks.getAverageChunkMillis()),
+            "sight", String.format(Locale.ROOT, "%.2f", plugin.getBlockManager().getSightMillisPerSecond())));
         Text.send(sender, msg(d.enabled ? "status.detection-on" : "status.detection-off",
             "alerts", String.valueOf(plugin.getMiningMonitor().getAlertsSent())));
     }
