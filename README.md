@@ -9,7 +9,7 @@ AntiXray rewrites chunk and block packets on network threads before they are tra
 ## 1. Project Overview & Current Status
 
 - **Plugin Name:** AntiXray
-- **Current Version:** `1.1.7`
+- **Current Version:** `1.2.1`
 - **Author:** `lHawk_`
 - **Contact Discord:** https://minebuilders.com.br/discord
 - **Status:** Production-Ready (Verified on Minecraft 26.3, Paper & Folia)
@@ -67,6 +67,8 @@ src/main/java/com/lhawk/antixray/
 ├── Compatibility.java     # Fast bit-packed block state classifier & material replacement mapper
 ├── Config.java            # Thread-safe configuration manager and world filter
 ├── EntityHider.java       # Adaptive motion-cached entity occlusion hider (Paper/Folia 1.21+)
+├── MiningMonitor.java     # X-ray detector (hidden veins vs. filler blocks mined)
+├── OreShuffler.java       # Optional anti "Ore Sim": moves enclosed veins once per chunk
 ├── PacketHandler.java     # PacketEvents send listener for chunk data & block change packets
 └── Sight.java             # 3D DDA voxel grid raycaster with local occlusion caching
 ```
@@ -75,7 +77,7 @@ src/main/java/com/lhawk/antixray/
 
 ## 6. Implemented Features
 
-1. **Non-Destructive Packet Obfuscation:** Replaces enclosed and unrevealed ores in outgoing chunk packets without placing fake ores or modifying world saves.
+1. **Non-Destructive Packet Obfuscation:** Replaces enclosed and unrevealed ores in outgoing chunk packets without placing fake ores or modifying world saves (only the optional ore shuffler below touches the world).
 2. **Dynamic Line-of-Sight Proximity:** Exposed ores in caves remain masked by default and become visible only when within configurable proximity distance and having clear line-of-sight.
 3. **Instant Interactive Reveal:** Automatically re-evaluates and reveals neighboring blocks upon block break, placement, piston movements, or explosions.
 4. **Adaptive Entity Occlusion:** Automatically masks players, mobs, and minecarts hidden behind solid walls using a motion-cached 3D DDA raycaster.
@@ -86,6 +88,7 @@ src/main/java/com/lhawk/antixray/
 9. **X-Ray Detection:** Tracks how players mine; veins reached only through the player's own tunnel ("hidden veins") with too few filler blocks per vein trigger a staff alert (`antixray.notify`), console line and `alerts.log`. Catches texture packs, x-ray hacks and seed based ore finders.
 10. **Long-Range Structures:** Chests, spawners, rails... are shown in line of sight from up to `long-range-distance` (48) blocks, ores from `proximity-distance` (16).
 11. **Always in sync:** Line of sight is re-checked every 5 ticks (teleports, standing still), player data is kept per world, and chunks are re-sent to online players when the plugin is enabled or reloaded.
+12. **Ore Shuffler (anti "Ore Sim", opt-in):** Seed based ore finders predict every ore of chunks generated with the default feature seeds. With `ore-shuffle.enabled`, each chunk is processed once (marked in its persistent data): veins completely enclosed in natural rock are moved as a whole to another enclosed spot of the same chunk, a few blocks up or down (deepslate/stone variant follows the new rock). Exposed veins and veins touching builds are never moved; veins on a chunk border wait until the neighbour chunk is loaded. Analysis runs on a worker thread, changes are applied on the chunk's thread after re-checking every block. Back up your region files first. Combine with Paper's `feature-seeds.generate-random-seeds-for-all: true` for new chunks.
 
 ---
 
@@ -196,7 +199,12 @@ proximity-distance: 16
 
 ## 11. Version History
 
-- **v1.1.7** (Current)
+- **v1.2.1** (Current)
+  - Ore shuffle journal is optional (`ore-shuffle.journal`, off by default): it took about 20 KB per chunk.
+- **v1.2.0**
+  - Ore Shuffler (`ore-shuffle` section, off by default): moves enclosed veins once per chunk so "Ore Sim" style seed predictions miss them in old chunks. Tested with a real server seed: 267/267 diamonds at predicted spots before, only exposed veins left after (13/267, all in veins touching air).
+  - `/antixray status` shows shuffled chunks, moved veins and queue.
+- **v1.1.7**
   - Universal reveal no longer drops openings far from the player (an ore exposed while nobody was near is tracked for whoever comes later); queue skipped when `proximity-distance` is 0.
 - **v1.1.6**
   - Universal reveal: any block the server sends as open (air, fluid, partial block) queues its neighbours for a line of sight check, so ores exposed by /setblock, WorldEdit, lit TNT, fluids or other plugins appear when seen (de-duplicated, capped per player).

@@ -130,6 +130,11 @@ public class Command implements CommandExecutor, TabCompleter {
         Text.send(sender, msg("status.cost",
             "chunk", String.format(Locale.ROOT, "%.3f", chunks.getAverageChunkMillis()),
             "sight", String.format(Locale.ROOT, "%.2f", plugin.getBlockManager().getSightMillisPerSecond())));
+        OreShuffler shuffler = plugin.getOreShuffler();
+        if (shuffler != null && plugin.getConfiguration().getShuffle().enabled) {
+            Text.send(sender, msg("status.shuffle", "chunks", String.valueOf(shuffler.getChunksDone()),
+                "veins", String.valueOf(shuffler.getVeinsMoved()), "queued", String.valueOf(shuffler.getQueued())));
+        }
         Text.send(sender, msg(d.enabled ? "status.detection-on" : "status.detection-off",
             "alerts", String.valueOf(plugin.getMiningMonitor().getAlertsSent())));
     }

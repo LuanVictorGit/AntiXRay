@@ -19,6 +19,7 @@ public class AntiXray extends JavaPlugin {
     private EntityHider entityHider;
     private MiningMonitor miningMonitor;
     private ChunkResender chunkResender;
+    private OreShuffler oreShuffler;
     private PacketEventsAPI<?> registeredApi;
 
     @Override
@@ -34,6 +35,9 @@ public class AntiXray extends JavaPlugin {
         getServer().getPluginManager().registerEvents(blockManager, this);
         getServer().getPluginManager().registerEvents(chunkManager, this);
         getServer().getPluginManager().registerEvents(miningMonitor, this);
+        oreShuffler = new OreShuffler(this);
+        getServer().getPluginManager().registerEvents(oreShuffler, this);
+        oreShuffler.queueLoaded();
 
         try {
             entityHider = EntityHider.create(this);
@@ -93,6 +97,9 @@ public class AntiXray extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (oreShuffler != null) {
+            oreShuffler.shutdown();
+        }
         if (entityHider != null) {
             entityHider.shutdown();
         }
@@ -121,6 +128,10 @@ public class AntiXray extends JavaPlugin {
 
     public ChunkManager getChunkManager() {
         return chunkManager;
+    }
+
+    public OreShuffler getOreShuffler() {
+        return oreShuffler;
     }
 
     public ChunkResender getChunkResender() {

@@ -31,6 +31,7 @@ public class Config {
     private volatile boolean smartReplacement;
     private volatile boolean debug;
     private volatile Detection detection = new Detection();
+    private volatile Shuffle shuffle = new Shuffle();
 
     public Config(AntiXray plugin) {
         this.plugin = plugin;
@@ -69,6 +70,7 @@ public class Config {
         this.smartReplacement = c.getBoolean("smart-replacement", true);
         this.debug = c.getBoolean("debug", false);
         this.detection = loadDetection(c.getConfigurationSection("detection"));
+        this.shuffle = loadShuffle(c.getConfigurationSection("ore-shuffle"));
     }
 
     public void reload() {
@@ -78,6 +80,9 @@ public class Config {
         }
         if (plugin.getMiningMonitor() != null) {
             plugin.getMiningMonitor().reload();
+        }
+        if (plugin.getOreShuffler() != null) {
+            plugin.getOreShuffler().queueLoaded();
         }
         if (plugin.getChunkResender() != null) {
             plugin.getChunkResender().resendAroundPlayers();
@@ -141,6 +146,26 @@ public class Config {
         return d;
     }
 
+    private Shuffle loadShuffle(ConfigurationSection s) {
+        Shuffle sh = new Shuffle();
+        if (s == null) return sh;
+        sh.enabled = s.getBoolean("enabled", false);
+        Set<String> w = new HashSet<String>();
+        for (String name : s.getStringList("worlds")) w.add(name.toLowerCase(Locale.ROOT));
+        sh.worlds = Collections.unmodifiableSet(w);
+        sh.maxYShift = Math.max(0, Math.min(16, s.getInt("max-y-shift", 6)));
+        sh.journal = s.getBoolean("journal", false);
+        sh.ores = Collections.unmodifiableSet(OreShuffler.materials(s.getStringList("ores")));
+        sh.fillers = Collections.unmodifiableSet(OreShuffler.materials(s.getStringList("rock")));
+        List<String> natural = s.getStringList("natural");
+        if (natural.isEmpty()) {
+            natural = java.util.Arrays.asList("BEDROCK", "GRAVEL", "DIRT", "CLAY", "CALCITE", "SMOOTH_BASALT",
+                "DRIPSTONE_BLOCK", "MAGMA_BLOCK", "SOUL_SAND", "SOUL_SOIL", "*_ORE", "ANCIENT_DEBRIS");
+        }
+        sh.natural = Collections.unmodifiableSet(OreShuffler.materials(natural));
+        return sh;
+    }
+
     static String normalize(String blockName) {
         String name = blockName.trim().toLowerCase(Locale.ROOT);
         return name.startsWith("minecraft:") ? name.substring(10) : name;
@@ -194,6 +219,7 @@ public class Config {
     public boolean isSmartReplacement() { return smartReplacement; }
     public boolean isDebug() { return debug; }
     public Detection getDetection() { return detection; }
+    public Shuffle getShuffle() { return shuffle; }
 
     static final class Detection {
         boolean enabled;
@@ -205,6 +231,25 @@ public class Config {
         boolean alertConsole = true;
         Set<String> fillerBlocks = Collections.emptySet();
         List<OreGroup> groups = Collections.emptyList();
+    }
+
+    static final class Shuffle {
+        boolean enabled;
+        Set<String> worlds = Collections.emptySet();
+        int maxYShift = 6;
+        /** Write every moved block to plugins/AntiXray/shuffle/<world>.log (about 20 KB per chunk). */
+        boolean journal;
+        Set<Material> ores = Collections.emptySet();
+        Set<Material> fillers = Collections.emptySet();
+        /** Natural blocks an enclosed vein may touch besides rock (bedrock, gravel, other ores...). Never targets. */
+        Set<Material> natural = Collections.emptySet();
+
+        boolean isWorld(World world) {
+            if (world == null) return false;
+            String key = getWorldKey(world);
+            return worlds.contains(world.getName().toLowerCase(Locale.ROOT))
+                || (key != null && (worlds.contains(key) || worlds.contains(key.substring(key.indexOf(':') + 1))));
+        }
     }
 
     static final class OreGroup {

@@ -100,6 +100,23 @@ hide-block-entities: true
 # so it does not stand out as a lone stone block.
 smart-replacement: true
 
+
+# Moves ore veins nobody can have seen, once per chunk, so seed based ore finders ("Ore Sim") miss them even in
+# chunks generated before you randomised Paper's feature-seeds. Only veins completely enclosed in natural rock are
+# moved (as a whole, to another enclosed spot of the same chunk, a few blocks up or down); veins on a chunk border
+# wait until the neighbouring chunk is loaded; exposed ores and anything touching builds are never touched.
+# This CHANGES THE WORLD: back up your region files before enabling it.
+ore-shuffle:
+  enabled: false
+  worlds:
+    - world
+    - world_nether
+  max-y-shift: 6
+  # Write every moved block to plugins/AntiXray/shuffle/<world>.log (about 20 KB per chunk: back up the region files instead).
+  journal: false
+  ores: [DIAMOND_ORE, DEEPSLATE_DIAMOND_ORE, EMERALD_ORE, DEEPSLATE_EMERALD_ORE, GOLD_ORE, DEEPSLATE_GOLD_ORE, IRON_ORE, DEEPSLATE_IRON_ORE, LAPIS_ORE, DEEPSLATE_LAPIS_ORE, REDSTONE_ORE, DEEPSLATE_REDSTONE_ORE, ANCIENT_DEBRIS]
+  rock: [STONE, DEEPSLATE, TUFF, GRANITE, DIORITE, ANDESITE, NETHERRACK, BASALT, BLACKSTONE]
+
 # X-ray detection: watches how players mine and alerts staff (antixray.notify) when someone keeps reaching
 # ores hidden inside solid rock with far too little digging. Works against texture packs, x-ray hacks and
 # seed based ore finders, which the hiding alone cannot stop.
@@ -180,6 +197,7 @@ messages:
     entities: '<gray>Entities hidden now: <white>{entities}</white></gray>'
     players: '<gray>Players tracked: <white>{players}</white></gray>'
     cost: '<gray>Cost: <white>{chunk}</white> ms per chunk (network threads) · line of sight <white>{sight}</white> ms per second (main thread)</gray>'
+    shuffle: '<gray>Ore shuffle: <white>{chunks}</white> chunks done, <white>{veins}</white> veins moved, <white>{queued}</white> queued</gray>'
     detection-on: '<gray>X-ray detection: <green>on</green> (alerts sent: <white>{alerts}</white>)</gray>'
     detection-off: '<gray>X-ray detection: <red>off</red></gray>'
   check:
