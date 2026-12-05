@@ -160,7 +160,10 @@ public class Config {
         sh.worlds = Collections.unmodifiableSet(w);
         sh.maxYShift = Math.max(0, Math.min(16, s.getInt("max-y-shift", 6)));
         sh.journal = s.getBoolean("journal", false);
-        sh.exposedMaxInhabitedTicks = Math.max(0L, s.getLong("exposed-max-inhabited-seconds", 0L)) * 20L;
+        // -1 = in every chunk (only veins a player is close to or currently sees are left alone).
+        long exposedSeconds = s.getLong("exposed-max-inhabited-seconds", 0L);
+        sh.exposedMaxInhabitedTicks = exposedSeconds < 0 ? -1L : exposedSeconds * 20L;
+        sh.surfaceMaxInhabitedTicks = Math.max(0L, s.getLong("surface-max-inhabited-seconds", 30L)) * 20L;
         sh.ores = Collections.unmodifiableSet(OreShuffler.materials(s.getStringList("ores")));
         sh.fillers = Collections.unmodifiableSet(OreShuffler.materials(s.getStringList("rock")));
         List<String> natural = s.getStringList("natural");
@@ -265,6 +268,8 @@ public class Config {
         boolean journal;
         /** Exposed veins are moved only in chunks inhabited for less than this (ticks); 0 = never. */
         long exposedMaxInhabitedTicks;
+        /** Natural blocks players also build with count as natural only in chunks inhabited for less than this. */
+        long surfaceMaxInhabitedTicks = 600L;
         Set<Material> ores = Collections.emptySet();
         Set<Material> fillers = Collections.emptySet();
         /** Natural blocks an enclosed vein may touch besides rock (bedrock, gravel, other ores...). Never targets. */

@@ -258,9 +258,10 @@ final class OreShuffler implements Listener {
             Chunk chunk = world.getChunkAt(cx, cz);
             Byte mark = chunk.getPersistentDataContainer().get(key, PersistentDataType.BYTE);
             Config.Shuffle settings = plugin.getConfiguration().getShuffle();
-            // Exposed veins only where nobody has been near: no one can have seen them yet.
-            boolean exposedAllowed = settings.exposedMaxInhabitedTicks > 0
-                && chunk.getInhabitedTime() < settings.exposedMaxInhabitedTicks;
+            // Exposed veins: in every chunk (-1) or only where players spent little time (no one can have seen them).
+            long inhabited = chunk.getInhabitedTime();
+            boolean exposedAllowed = settings.exposedMaxInhabitedTicks < 0
+                || (settings.exposedMaxInhabitedTicks > 0 && inhabited < settings.exposedMaxInhabitedTicks);
             if (mark != null && (mark == FULL || (mark == DONE && !exposedAllowed))) {
                 done(world, cx, cz);
                 return;
@@ -277,7 +278,7 @@ final class OreShuffler implements Listener {
             // is within view distance of it, any destination is fine (every vein gets moved).
             view.strict = anyPlayerHasChunk(world, cx, cz);
             // In a chunk players have stayed in, a vein touching sandstone, terracotta, obsidian... may be a build.
-            view.allowSurface = exposedAllowed;
+            view.allowSurface = inhabited < settings.surfaceMaxInhabitedTicks;
             boolean strictPlan = view.strict;
             int minY = world.getMinHeight();
             int maxY = world.getMaxHeight();
@@ -386,7 +387,8 @@ final class OreShuffler implements Listener {
                 // enclosed by natural blocks (or natural openings for a cave vein), or it would appear/vanish in
                 // front of him.
                 if (!stillNatural(world, bx, bz, move, shuffle)) continue;
-                if (move.exposed && playerNear(players, bx + move.x, move.y, bz + move.z)) {
+                if (move.exposed && (playerNear(players, bx + move.x, move.y, bz + move.z)
+                    || seenByAnyone(players, bx, bz, move))) {
                     skippedNearPlayer = true;
                     continue;
                 }
@@ -462,6 +464,18 @@ final class OreShuffler implements Listener {
             }
         }
         return true;
+    }
+
+    /** True when an online player currently has one of the vein's blocks revealed (he can see the ore). */
+    private boolean seenByAnyone(List<Player> players, int bx, int bz, Move move) {
+        BlockManager blocks = plugin.getBlockManager();
+        for (Cell c : move.cells) {
+            if (!plugin.getConfiguration().getShuffle().ores.contains(c.from)) continue; // old place only
+            for (Player p : players) {
+                if (blocks.isRevealed(p, bx + c.x, c.y, bz + c.z)) return true;
+            }
+        }
+        return false;
     }
 
     private static boolean playerNear(List<Player> players, int x, int y, int z) {
@@ -672,7 +686,7 @@ final class OreShuffler implements Listener {
                     break;
                 }
                 int t = index(x, y, z);
-                if (veinSet.contains(t) || !s.fillers.contains(grid[t])) {
+                if (veinSet.contains(t) || !s.fillers.contains(grid[t]) || view.wasOre(t, s)) {
                     ok = false;
                     break;
                 }
@@ -779,6 +793,11 @@ final class OreShuffler implements Listener {
             this.before = grid.clone();
             this.seenBefore = new Material[grid.length];
             this.minY = minY;
+        }
+
+        /** An ore was here when the plan started (its seed spot, on a first pass): never a destination. */
+        boolean wasOre(int idx, Config.Shuffle s) {
+            return before != null && s.ores.contains(before[idx]);
         }
 
         Material seenBefore(int idx) {

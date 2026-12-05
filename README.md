@@ -9,7 +9,7 @@ AntiXray rewrites chunk and block packets on network threads before they are tra
 ## 1. Project Overview & Current Status
 
 - **Plugin Name:** AntiXray
-- **Current Version:** `1.3.6`
+- **Current Version:** `1.3.7`
 - **Author:** `lHawk_`
 - **Contact Discord:** https://minebuilders.com.br/discord
 - **Status:** Production-Ready (Verified on Minecraft 26.3, Paper & Folia)
@@ -202,7 +202,10 @@ proximity-distance: 16
 
 ## 11. Version History
 
-- **v1.3.6** (Current)
+- **v1.3.7** (Current)
+  - `exposed-max-inhabited-seconds: -1` moves cave veins in every chunk; a vein an online player currently sees (revealed) or that has a player within 20 blocks is left alone. `surface-max-inhabited-seconds` (30) keeps the sandstone/terracotta rule separate.
+  - A vein never lands where an ore was when the pass started, so on a first pass no diamond ends up on a seed-predicted spot by chance. Real server, two old frequented regions shuffled with 1.3.7: 0/210 and 0/249 diamonds at seed-predicted spots.
+- **v1.3.6**
   - Natural blocks players also build with (sand, sandstone, terracotta, obsidian, glowstone, ice, grass, moss, amethyst...: `ore-shuffle.natural-surface`) only count as natural in chunks nobody has stayed near, so ore blocks placed in such walls are never moved.
   - A plan made with nobody near is re-planned when a player arrives before it is applied (teleport), so the strict "nothing visible changes" rule always applies to chunks a client may have.
 - **v1.3.5**

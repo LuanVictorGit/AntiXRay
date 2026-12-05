@@ -142,6 +142,9 @@ ore-shuffle:
   # water, lava) are moved too, to another exposed spot of the same chunk, so seed tools cannot point at cave ores
   # either. Skipped when a player is within 48 blocks. 0 = only enclosed veins.
   exposed-max-inhabited-seconds: 0
+  # Natural blocks players also build with (sand, sandstone, terracotta, obsidian...) only count as natural in chunks
+  # where players spent less than this many seconds.
+  surface-max-inhabited-seconds: 30
   ores: [DIAMOND_ORE, DEEPSLATE_DIAMOND_ORE, EMERALD_ORE, DEEPSLATE_EMERALD_ORE, GOLD_ORE, DEEPSLATE_GOLD_ORE, IRON_ORE, DEEPSLATE_IRON_ORE, LAPIS_ORE, DEEPSLATE_LAPIS_ORE, REDSTONE_ORE, DEEPSLATE_REDSTONE_ORE, ANCIENT_DEBRIS]
   rock: [STONE, DEEPSLATE, TUFF, GRANITE, DIORITE, ANDESITE, NETHERRACK, BASALT, BLACKSTONE]
 

@@ -259,4 +259,21 @@ class OreShufflerTest {
         OreShuffler.View untouched = OreShuffler.View.simple(s);
         assertEquals(1, OreShuffler.plan(grid, H, -64, new SplittableRandom(5), s, false, true, true, untouched).size());
     }
+
+    @Test
+    void noOreEndsUpWhereAnOreWasBefore() {
+        for (long seed = 1; seed <= 20; seed++) {
+            SplittableRandom r = new SplittableRandom(seed);
+            Material[] grid = rock(Material.STONE);
+            for (int v = 0; v < 40; v++) {
+                grid[OreShuffler.index(1 + r.nextInt(14), 1 + r.nextInt(H - 2), 1 + r.nextInt(14))] = Material.DIAMOND_ORE;
+            }
+            Material[] before = grid.clone();
+            int moved = OreShuffler.plan(grid, H, -64, new SplittableRandom(seed), settings()).size();
+            assertTrue(moved > 0);
+            for (int i = 0; i < grid.length; i++) {
+                if (before[i] == Material.DIAMOND_ORE) assertEquals(Material.STONE, grid[i], "seed " + seed + " block " + i);
+            }
+        }
+    }
 }
