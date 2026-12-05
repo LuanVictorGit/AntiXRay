@@ -9,7 +9,7 @@ AntiXray rewrites chunk and block packets on network threads before they are tra
 ## 1. Project Overview & Current Status
 
 - **Plugin Name:** AntiXray
-- **Current Version:** `1.2.2`
+- **Current Version:** `1.3.0`
 - **Author:** `lHawk_`
 - **Contact Discord:** https://minebuilders.com.br/discord
 - **Status:** Production-Ready (Verified on Minecraft 26.3, Paper & Folia)
@@ -66,6 +66,7 @@ src/main/java/com/lhawk/antixray/
 ├── Command.java           # Command executor and tab completer (/antixray status & reload)
 ├── Compatibility.java     # Fast bit-packed block state classifier & material replacement mapper
 ├── Config.java            # Thread-safe configuration manager and world filter
+├── LootSeeder.java       # Secure random loot seeds for unopened structure containers
 ├── EntityHider.java       # Adaptive motion-cached entity occlusion hider (Paper/Folia 1.21+)
 ├── MiningMonitor.java     # X-ray detector (hidden veins vs. filler blocks mined)
 ├── OreShuffler.java       # Optional anti "Ore Sim": moves enclosed veins once per chunk
@@ -88,7 +89,8 @@ src/main/java/com/lhawk/antixray/
 9. **X-Ray Detection:** Tracks how players mine; veins reached only through the player's own tunnel ("hidden veins") with too few filler blocks per vein trigger a staff alert (`antixray.notify`), console line and `alerts.log`. Catches texture packs, x-ray hacks and seed based ore finders.
 10. **Long-Range Structures:** Chests, spawners, rails... are shown in line of sight from up to `long-range-distance` (48) blocks, ores from `proximity-distance` (16).
 11. **Always in sync:** Line of sight is re-checked every 5 ticks (teleports, standing still), player data is kept per world, and chunks are re-sent to online players when the plugin is enabled or reloaded.
-12. **Ore Shuffler (anti "Ore Sim", opt-in):** Seed based ore finders predict every ore of chunks generated with the default feature seeds. With `ore-shuffle.enabled`, each chunk is processed once (marked in its persistent data): veins completely enclosed in natural rock are moved as a whole to another enclosed spot of the same chunk, a few blocks up or down (deepslate/stone variant follows the new rock). Exposed veins and veins touching builds are never moved; veins on a chunk border wait until the neighbour chunk is loaded. Analysis runs on a worker thread, changes are applied on the chunk's thread after re-checking every block. Back up your region files first. Combine with Paper's `feature-seeds.generate-random-seeds-for-all: true` for new chunks.
+12. **Ore Shuffler (anti "Ore Sim", opt-in):** Seed based ore finders predict every ore of chunks generated with the default feature seeds. With `ore-shuffle.enabled`, each chunk is processed once (marked in its persistent data): veins completely enclosed in natural rock are moved as a whole to another enclosed spot of the same chunk, a few blocks up or down (deepslate/stone variant follows the new rock). Exposed veins and veins touching builds are never moved; veins on a chunk border wait until the neighbour chunk is loaded. Analysis runs on a worker thread, changes are applied on the chunk's thread after re-checking every block. Back up your region files first. Combine with Paper's `feature-seeds.generate-random-seeds-for-all: true` for new chunks. With `exposed-max-inhabited-seconds`, exposed veins (cave walls, water, lava) of chunks where players spent less than that time are moved too, to another exposed spot (or into the rock when there is none), skipping veins with a player within 48 blocks.
+13. **Seed protection (anti SeedCrackerX / VeinSim):** `hide-seed-hash` replaces the seed hash of the login and respawn packets (SHA-256 of the seed, which crackers use to turn the 48 bits they get from structures into the full seed) with a value that is stable per world but unrelated to the seed. `randomize-loot-seeds` gives every unopened structure chest, barrel, suspicious block and chest minecart a secure random loot seed, so loot cannot be predicted from the seed. Together with the ore shuffler, knowing the seed no longer tells where the ores are.
 
 ---
 
@@ -199,7 +201,12 @@ proximity-distance: 16
 
 ## 11. Version History
 
-- **v1.2.2** (Current)
+- **v1.3.0** (Current)
+  - Seed hash hidden from clients (`hide-seed-hash`, on by default): login/respawn packets carry hash XOR a secret kept in `seed-mask`.
+  - Loot seeds of unopened structure containers and chest minecarts randomised once per chunk (`randomize-loot-seeds`, on by default).
+  - Ore shuffler: exposed veins moved too in chunks nobody stayed near (`exposed-max-inhabited-seconds`); exposed veins without a free cave wall go into the rock; up to 120 placement attempts (was 40); chunks shuffled by 1.2.x get one more pass. Real server seed test: diamonds at seed-predicted spots 267/267 → 0/267 (fresh chunks) and 13 → 3 in chunks already shuffled by 1.2.x.
+  - `/antixray status` shows exposed veins moved, loot seeds randomised and whether the seed hash is hidden.
+- **v1.2.2**
   - `/antixray status` shows the ore shuffler's main thread cost (chunk copy + block changes, ms per second).
 - **v1.2.1**
   - Ore shuffle journal is optional (`ore-shuffle.journal`, off by default): it took about 20 KB per chunk.

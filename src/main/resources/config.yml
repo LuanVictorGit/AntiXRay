@@ -96,6 +96,14 @@ long-range-blocks:
 # "storage ESP" and packet-reading hacks still find them.
 hide-block-entities: true
 
+# Hide the seed hash of the login/respawn packets (the client only uses it to blend biome colours). Seed crackers
+# (SeedCrackerX, VeinSim...) need it to go from the 48 bits that structures give them to the full world seed.
+hide-seed-hash: true
+
+# Give every unopened structure chest, barrel, suspicious sand/gravel and chest minecart a secure random loot seed
+# (once per chunk), so seed tools cannot predict their loot. The loot table is not changed.
+randomize-loot-seeds: true
+
 # Disguise each ore as the natural block next to it (tuff, granite, deepslate...) instead of plain stone,
 # so it does not stand out as a lone stone block.
 smart-replacement: true
@@ -104,7 +112,7 @@ smart-replacement: true
 # Moves ore veins nobody can have seen, once per chunk, so seed based ore finders ("Ore Sim") miss them even in
 # chunks generated before you randomised Paper's feature-seeds. Only veins completely enclosed in natural rock are
 # moved (as a whole, to another enclosed spot of the same chunk, a few blocks up or down); veins on a chunk border
-# wait until the neighbouring chunk is loaded; exposed ores and anything touching builds are never touched.
+# wait until the neighbouring chunk is loaded; ores touching builds are never touched.
 # This CHANGES THE WORLD: back up your region files before enabling it.
 ore-shuffle:
   enabled: false
@@ -114,6 +122,10 @@ ore-shuffle:
   max-y-shift: 6
   # Write every moved block to plugins/AntiXray/shuffle/<world>.log (about 20 KB per chunk: back up the region files instead).
   journal: false
+  # In chunks where players spent less than this many seconds nearby (inhabited time), exposed veins (cave walls,
+  # water, lava) are moved too, to another exposed spot of the same chunk, so seed tools cannot point at cave ores
+  # either. Skipped when a player is within 48 blocks. 0 = only enclosed veins.
+  exposed-max-inhabited-seconds: 0
   ores: [DIAMOND_ORE, DEEPSLATE_DIAMOND_ORE, EMERALD_ORE, DEEPSLATE_EMERALD_ORE, GOLD_ORE, DEEPSLATE_GOLD_ORE, IRON_ORE, DEEPSLATE_IRON_ORE, LAPIS_ORE, DEEPSLATE_LAPIS_ORE, REDSTONE_ORE, DEEPSLATE_REDSTONE_ORE, ANCIENT_DEBRIS]
   rock: [STONE, DEEPSLATE, TUFF, GRANITE, DIORITE, ANDESITE, NETHERRACK, BASALT, BLACKSTONE]
 
@@ -197,7 +209,11 @@ messages:
     entities: '<gray>Entities hidden now: <white>{entities}</white></gray>'
     players: '<gray>Players tracked: <white>{players}</white></gray>'
     cost: '<gray>Cost: <white>{chunk}</white> ms per chunk (network threads) · line of sight <white>{sight}</white> ms per second (main thread)</gray>'
-    shuffle: '<gray>Ore shuffle: <white>{chunks}</white> chunks done, <white>{veins}</white> veins moved, <white>{queued}</white> queued · <white>{main}</white> ms/s main thread</gray>'
+    shuffle: '<gray>Ore shuffle: <white>{chunks}</white> chunks done, <white>{veins}</white> veins moved (<white>{exposed}</white> exposed), <white>{queued}</white> queued · <white>{main}</white> ms/s main thread</gray>'
+    loot: '<gray>Loot seeds randomised: <white>{count}</white></gray>'
+    seed-hash: '<gray>Seed hash hidden from clients: {state}</gray>'
+    'on': '<green>yes</green>'
+    'off': '<red>no</red>'
     detection-on: '<gray>X-ray detection: <green>on</green> (alerts sent: <white>{alerts}</white>)</gray>'
     detection-off: '<gray>X-ray detection: <red>off</red></gray>'
   check:

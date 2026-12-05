@@ -18,6 +18,8 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEf
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerBlockChange;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerChunkData;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerChunkDataBulk;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerJoinGame;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerRespawn;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerMultiBlockChange;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerMultiBlockChange.EncodedBlock;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUnloadChunk;
@@ -84,6 +86,10 @@ public class PacketHandler extends PacketListenerAbstract {
     @Override
     public void onPacketSend(PacketSendEvent event) {
         PacketTypeCommon type = event.getPacketType();
+        if (type == PacketType.Play.Server.JOIN_GAME || type == PacketType.Play.Server.RESPAWN) {
+            if (plugin.getConfiguration().isHideSeedHash()) maskSeedHash(event, type);
+            return;
+        }
         boolean chunk = type == PacketType.Play.Server.CHUNK_DATA || type == PacketType.Play.Server.MAP_CHUNK_BULK;
         boolean leak = type == PacketType.Play.Server.BLOCK_ENTITY_DATA
             || type == PacketType.Play.Server.BLOCK_ACTION
@@ -153,6 +159,31 @@ public class PacketHandler extends PacketListenerAbstract {
             if (!errorLogged) {
                 errorLogged = true;
                 plugin.getLogger().log(Level.WARNING, "Could not process packet " + type.getName(), t);
+            }
+        }
+    }
+
+    /**
+     * The login and respawn packets carry the first 8 bytes of SHA-256(world seed). Seed crackers (SeedCrackerX,
+     * VeinSim...) use it to turn the 48 bits they get from structures into the full 64-bit seed, which then feeds
+     * every seed based ore/structure finder. The client only uses it to blend biome colours, so it gets a value
+     * that is stable per world but unrelated to the seed (hash XOR a secret kept in plugins/AntiXray/seed-mask).
+     */
+    private void maskSeedHash(PacketSendEvent event, PacketTypeCommon type) {
+        try {
+            long mask = plugin.getSeedMask();
+            if (type == PacketType.Play.Server.JOIN_GAME) {
+                WrapperPlayServerJoinGame wrapper = new WrapperPlayServerJoinGame(event);
+                wrapper.setHashedSeed(wrapper.getHashedSeed() ^ mask);
+            } else {
+                WrapperPlayServerRespawn wrapper = new WrapperPlayServerRespawn(event);
+                wrapper.setHashedSeed(wrapper.getHashedSeed() ^ mask);
+            }
+            event.markForReEncode(true);
+        } catch (Throwable t) {
+            if (!errorLogged) {
+                errorLogged = true;
+                plugin.getLogger().log(Level.WARNING, "Could not mask the seed hash in " + type.getName(), t);
             }
         }
     }

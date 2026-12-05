@@ -28,6 +28,8 @@ public class Config {
     private volatile int longRangeDistance;
     private volatile Set<String> longRangeBlocks = Collections.emptySet();
     private volatile boolean hideBlockEntities;
+    private volatile boolean hideSeedHash;
+    private volatile boolean randomizeLootSeeds;
     private volatile boolean smartReplacement;
     private volatile boolean debug;
     private volatile Detection detection = new Detection();
@@ -67,6 +69,8 @@ public class Config {
         this.longRangeDistance = Math.max(0, Math.min(96, c.getInt("long-range-distance", 48)));
         this.longRangeBlocks = blockSet(c.getStringList("long-range-blocks"));
         this.hideBlockEntities = c.getBoolean("hide-block-entities", true);
+        this.hideSeedHash = c.getBoolean("hide-seed-hash", true);
+        this.randomizeLootSeeds = c.getBoolean("randomize-loot-seeds", true);
         this.smartReplacement = c.getBoolean("smart-replacement", true);
         this.debug = c.getBoolean("debug", false);
         this.detection = loadDetection(c.getConfigurationSection("detection"));
@@ -155,6 +159,7 @@ public class Config {
         sh.worlds = Collections.unmodifiableSet(w);
         sh.maxYShift = Math.max(0, Math.min(16, s.getInt("max-y-shift", 6)));
         sh.journal = s.getBoolean("journal", false);
+        sh.exposedMaxInhabitedTicks = Math.max(0L, s.getLong("exposed-max-inhabited-seconds", 0L)) * 20L;
         sh.ores = Collections.unmodifiableSet(OreShuffler.materials(s.getStringList("ores")));
         sh.fillers = Collections.unmodifiableSet(OreShuffler.materials(s.getStringList("rock")));
         List<String> natural = s.getStringList("natural");
@@ -216,6 +221,8 @@ public class Config {
     /** Largest distance at which any hidden block can be revealed. */
     public int getMaxRevealDistance() { return getLongRangeDistance(); }
     public boolean isHideBlockEntities() { return hideBlockEntities; }
+    public boolean isHideSeedHash() { return hideSeedHash; }
+    public boolean isRandomizeLootSeeds() { return randomizeLootSeeds; }
     public boolean isSmartReplacement() { return smartReplacement; }
     public boolean isDebug() { return debug; }
     public Detection getDetection() { return detection; }
@@ -239,6 +246,8 @@ public class Config {
         int maxYShift = 6;
         /** Write every moved block to plugins/AntiXray/shuffle/<world>.log (about 20 KB per chunk). */
         boolean journal;
+        /** Exposed veins are moved only in chunks inhabited for less than this (ticks); 0 = never. */
+        long exposedMaxInhabitedTicks;
         Set<Material> ores = Collections.emptySet();
         Set<Material> fillers = Collections.emptySet();
         /** Natural blocks an enclosed vein may touch besides rock (bedrock, gravel, other ores...). Never targets. */

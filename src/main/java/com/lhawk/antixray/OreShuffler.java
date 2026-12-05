@@ -6,6 +6,7 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -21,6 +22,7 @@ import java.security.SecureRandom;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -39,8 +41,11 @@ import java.util.logging.Level;
  *
  * Once per chunk, every natural vein that is completely enclosed in natural rock (nobody can have seen it) is
  * moved, as a whole, to another enclosed spot of the same chunk, a few blocks up or down, chosen with a secure
- * random source. Exposed ores, ores touching anything but natural rock (bases, builds) and veins crossing the
- * chunk border are never touched. The chunk is marked in its persistent data so it is done only once, and every
+ * random source. Ores touching anything but natural rock (bases, builds) are never touched; veins crossing the
+ * chunk border wait until the next chunk is loaded. In chunks nobody has been near (inhabited time below
+ * ore-shuffle.exposed-max-inhabited-seconds) exposed veins (cave walls, lava, water) are moved too, to another
+ * exposed spot of the same chunk, unless a player is close. The chunk is marked in its persistent data so it is
+ * done only once, and every
  * change can be written to a journal (ore-shuffle.journal, plugins/AntiXray/shuffle/&lt;world&gt;.log) for auditing.
  *
  * The chunk is copied on its thread (a snapshot), analysed on a worker thread and the result applied back on the
@@ -48,11 +53,18 @@ import java.util.logging.Level;
  */
 final class OreShuffler implements Listener {
 
-    private static final int MAX_ATTEMPTS = 40;
+    private static final int MAX_ATTEMPTS = 120;
     private static final int MIN_DISTANCE_SQ = 16;
     private static final int PER_TICK = 4;
     private static final byte DONE = 1;
     private static final byte BORDER_LEFT = 2;
+    /** Enclosed and exposed veins done (DONE = enclosed only). */
+    private static final byte FULL = 3;
+    private static final int MAX_EXPOSED_ATTEMPTS = 200;
+    /** An exposed vein is left alone when a player is this close: he might be looking at it. */
+    private static final int EXPOSED_PLAYER_DISTANCE_SQ = 48 * 48;
+    /** Natural openings an exposed vein may touch. */
+    static final Set<Material> OPEN = EnumSet.of(Material.AIR, Material.CAVE_AIR, Material.WATER, Material.LAVA);
 
     private final AntiXray plugin;
     private final NamespacedKey key;
@@ -67,6 +79,7 @@ final class OreShuffler implements Listener {
     private final Set<String> queued = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final AtomicLong chunksDone = new AtomicLong();
     private final AtomicLong veinsMoved = new AtomicLong();
+    private final AtomicLong exposedMoved = new AtomicLong();
     private final AtomicInteger inFlight = new AtomicInteger();
     /** Time spent on the main/region threads (chunk copy + block changes), for /antixray status. */
     private final AtomicLong mainNanos = new AtomicLong();
@@ -85,6 +98,7 @@ final class OreShuffler implements Listener {
 
     long getChunksDone() { return chunksDone.get(); }
     long getVeinsMoved() { return veinsMoved.get(); }
+    long getExposedMoved() { return exposedMoved.get(); }
     int getQueued() { return queue.size() + inFlight.get(); }
 
     /** Main/region thread work in milliseconds per second since the plugin started. */
@@ -169,12 +183,20 @@ final class OreShuffler implements Listener {
             }
             Chunk chunk = world.getChunkAt(cx, cz);
             Byte mark = chunk.getPersistentDataContainer().get(key, PersistentDataType.BYTE);
-            if (mark != null && mark == DONE) {
+            Config.Shuffle settings = plugin.getConfiguration().getShuffle();
+            // Exposed veins only where nobody has been near: no one can have seen them yet.
+            boolean exposedAllowed = settings.exposedMaxInhabitedTicks > 0
+                && chunk.getInhabitedTime() < settings.exposedMaxInhabitedTicks;
+            if (mark != null && (mark == FULL || (mark == DONE && !exposedAllowed))) {
                 done(world, cx, cz);
                 return;
             }
             // Inner veins already moved: only the veins on the chunk border are left.
             boolean borderOnly = mark != null && mark == BORDER_LEFT;
+            // Enclosed veins are (re)done too: a vein that found no free spot the first time gets another chance.
+            boolean enclosed = true;
+            boolean exposed = exposedAllowed;
+            byte finalMark = exposedAllowed ? FULL : DONE;
             ChunkSnapshot snap = chunk.getChunkSnapshot(false, false, false);
             int minY = world.getMinHeight();
             int maxY = world.getMaxHeight();
@@ -182,13 +204,13 @@ final class OreShuffler implements Listener {
             worker.execute(() -> {
                 List<Move> moves;
                 try {
-                    moves = analyse(snap, minY, maxY, seed, plugin.getConfiguration().getShuffle(), borderOnly);
+                    moves = analyse(snap, minY, maxY, seed, settings, borderOnly, enclosed, exposed);
                 } catch (Throwable t) {
                     logError(t);
                     moves = null;
                 }
                 List<Move> result = moves;
-                Scheduling.runAtChunk(plugin, world, cx, cz, () -> apply(world, cx, cz, result, attempt));
+                Scheduling.runAtChunk(plugin, world, cx, cz, () -> apply(world, cx, cz, result, attempt, finalMark));
             });
         } catch (Throwable t) {
             logError(t);
@@ -201,21 +223,22 @@ final class OreShuffler implements Listener {
         inFlight.decrementAndGet();
     }
 
-    private void apply(World world, int cx, int cz, List<Move> moves, int attempt) {
+    private void apply(World world, int cx, int cz, List<Move> moves, int attempt, byte finalMark) {
         long start = System.nanoTime();
         try {
-            applyMoves(world, cx, cz, moves, attempt);
+            applyMoves(world, cx, cz, moves, attempt, finalMark);
         } finally {
             mainNanos.addAndGet(System.nanoTime() - start);
         }
     }
 
-    private void applyMoves(World world, int cx, int cz, List<Move> moves, int attempt) {
+    private void applyMoves(World world, int cx, int cz, List<Move> moves, int attempt, byte finalMark) {
         try {
             if (moves == null || !world.isChunkLoaded(cx, cz)) return;
             Chunk chunk = world.getChunkAt(cx, cz);
             Byte mark = chunk.getPersistentDataContainer().get(key, PersistentDataType.BYTE);
-            if (mark != null && mark == DONE) return;
+            if (mark != null && (mark == FULL || mark == finalMark)) return;
+            List<Player> players = world.getPlayers();
             int bx = cx << 4;
             int bz = cz << 4;
             StringBuilder journal = plugin.getConfiguration().getShuffle().journal ? new StringBuilder() : null;
@@ -231,6 +254,7 @@ final class OreShuffler implements Listener {
                     }
                 }
                 if (!intact) continue;
+                if (move.exposed && playerNear(players, bx + move.x, move.y, bz + move.z)) continue;
                 for (int[] o : move.outside) {
                     int wx = bx + o[0], wz = bz + o[2];
                     if (!world.isChunkLoaded(wx >> 4, wz >> 4)) {
@@ -240,7 +264,8 @@ final class OreShuffler implements Listener {
                     }
                     Material m = world.getBlockAt(wx, o[1], wz).getType();
                     Config.Shuffle s = plugin.getConfiguration().getShuffle();
-                    if (!s.fillers.contains(m) && !s.natural.contains(m) && !s.ores.contains(m)) {
+                    if (!s.fillers.contains(m) && !s.natural.contains(m) && !s.ores.contains(m)
+                        && !(move.exposed && OPEN.contains(m))) {
                         intact = false;
                         break;
                     }
@@ -253,11 +278,12 @@ final class OreShuffler implements Listener {
                         .append(c.from.name()).append(' ').append(c.to.name()).append('\n');
                 }
                 applied++;
+                if (move.exposed) exposedMoved.incrementAndGet();
             }
             // A vein on the border waits for the next chunk to be loaded: leave the chunk unmarked so it is done
             // again later; only its border veins are looked at then, so veins already moved stay where they went.
             if (!waitingForNeighbours) {
-                chunk.getPersistentDataContainer().set(key, PersistentDataType.BYTE, DONE);
+                chunk.getPersistentDataContainer().set(key, PersistentDataType.BYTE, finalMark);
                 chunksDone.incrementAndGet();
             } else {
                 chunk.getPersistentDataContainer().set(key, PersistentDataType.BYTE, BORDER_LEFT);
@@ -273,6 +299,15 @@ final class OreShuffler implements Listener {
         } finally {
             done(world, cx, cz);
         }
+    }
+
+    private static boolean playerNear(List<Player> players, int x, int y, int z) {
+        for (Player p : players) {
+            org.bukkit.Location l = p.getLocation();
+            double dx = l.getX() - x, dy = l.getY() - y, dz = l.getZ() - z;
+            if (dx * dx + dy * dy + dz * dz < EXPOSED_PLAYER_DISTANCE_SQ) return true;
+        }
+        return false;
     }
 
     private synchronized void writeJournal(World world, String lines) {
@@ -308,12 +343,17 @@ final class OreShuffler implements Listener {
 
     static final class Move {
         final List<Cell> cells = new ArrayList<Cell>();
+        /** The vein touched a cave, water or lava at its old place. */
+        boolean exposed;
+        /** One block of the vein's old place (local x/z, world y), for the player distance check. */
+        int x, y, z;
         /** Neighbours in the next chunks (local coordinates, may be -1 or 16): checked in the world when applying. */
         final List<int[]> outside = new ArrayList<int[]>();
     }
 
     /** Reads a chunk snapshot into a local grid and plans the vein moves. Pure function of its inputs. */
-    static List<Move> analyse(ChunkSnapshot snap, int minY, int maxY, long seed, Config.Shuffle s, boolean borderOnly) {
+    static List<Move> analyse(ChunkSnapshot snap, int minY, int maxY, long seed, Config.Shuffle s, boolean borderOnly,
+                              boolean enclosed, boolean exposed) {
         int height = maxY - minY;
         Material[] grid = new Material[16 * 16 * height];
         for (int y = 0; y < height; y++) {
@@ -323,7 +363,7 @@ final class OreShuffler implements Listener {
                 }
             }
         }
-        return plan(grid, height, minY, new SplittableRandom(seed), s, borderOnly);
+        return plan(grid, height, minY, new SplittableRandom(seed), s, borderOnly, enclosed, exposed);
     }
 
     static int index(int x, int y, int z) {
@@ -335,6 +375,11 @@ final class OreShuffler implements Listener {
     }
 
     static List<Move> plan(Material[] grid, int height, int minY, SplittableRandom random, Config.Shuffle s, boolean borderOnly) {
+        return plan(grid, height, minY, random, s, borderOnly, true, false);
+    }
+
+    static List<Move> plan(Material[] grid, int height, int minY, SplittableRandom random, Config.Shuffle s,
+                           boolean borderOnly, boolean enclosed, boolean exposed) {
         List<Move> moves = new ArrayList<Move>();
         boolean[] visited = new boolean[grid.length];
         for (int i = 0; i < grid.length; i++) {
@@ -368,9 +413,15 @@ final class OreShuffler implements Listener {
             if (!movable || vein.size() > 64) continue;
             if (borderOnly && outside.isEmpty()) continue;
             Set<Integer> veinSet = new HashSet<Integer>(vein);
-            Material fillerHere = enclosingFiller(grid, vein, veinSet, height, s);
-            if (fillerHere == null) continue; // touches air, water, a build... someone may have seen it
-            Move move = relocate(grid, vein, veinSet, fillerHere, height, minY, random, s);
+            int[] openSides = new int[1];
+            Material fillerHere = surroundingFiller(grid, vein, veinSet, s, openSides);
+            if (fillerHere == null) continue; // touches a build (or nothing but caves): leave it
+            boolean isExposed = openSides[0] > 0;
+            if (isExposed ? !exposed : !enclosed) continue;
+            Move move = relocate(grid, vein, veinSet, fillerHere, height, minY, random, s, isExposed);
+            // No free cave wall for it: better inside the rock than where the seed says.
+            if (move == null && isExposed) move = relocate(grid, vein, veinSet, fillerHere, height, minY, random, s, false);
+            if (move != null) move.exposed = isExposed; // old place touched a cave: player check and open neighbours
             if (move != null) {
                 move.outside.addAll(outside);
                 moves.add(move);
@@ -383,8 +434,12 @@ final class OreShuffler implements Listener {
         return moves;
     }
 
-    /** The most common natural block around the vein, or null when anything around it is not natural rock. */
-    private static Material enclosingFiller(Material[] grid, List<Integer> vein, Set<Integer> veinSet, int height, Config.Shuffle s) {
+    /**
+     * The most common natural rock around the vein, or null when anything around it is neither natural rock nor a
+     * natural opening (a build). Sides open to air, water or lava are counted in {@code openSides[0]}.
+     */
+    private static Material surroundingFiller(Material[] grid, List<Integer> vein, Set<Integer> veinSet, Config.Shuffle s,
+                                              int[] openSides) {
         Map<Material, Integer> counts = new EnumMap<Material, Integer>(Material.class);
         for (int c : vein) {
             int x = c & 15, z = (c >> 4) & 15, y = c >> 8;
@@ -396,6 +451,8 @@ final class OreShuffler implements Listener {
                 Material m = grid[n];
                 if (s.fillers.contains(m)) {
                     counts.merge(m, 1, Integer::sum);
+                } else if (OPEN.contains(m)) {
+                    openSides[0]++;
                 } else if (!s.natural.contains(m) && !s.ores.contains(m)) {
                     return null;
                 }
@@ -413,12 +470,27 @@ final class OreShuffler implements Listener {
     }
 
     private static Move relocate(Material[] grid, List<Integer> vein, Set<Integer> veinSet, Material fillerHere,
-                                 int height, int minY, SplittableRandom random, Config.Shuffle s) {
+                                 int height, int minY, SplittableRandom random, Config.Shuffle s, boolean exposed) {
         int maxShift = s.maxYShift;
-        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            int dx = random.nextInt(-14, 15);
-            int dz = random.nextInt(-14, 15);
-            int dy = random.nextInt(-maxShift, maxShift + 1);
+        int attempts = exposed ? MAX_EXPOSED_ATTEMPTS : MAX_ATTEMPTS;
+        // An exposed vein must land on a cave/fluid wall: pick an open cell and put a block of the vein next to it.
+        int[] anchors = exposed ? openCells(grid, vein, height, maxShift) : null;
+        if (exposed && anchors.length == 0) return null;
+        for (int attempt = 0; attempt < attempts; attempt++) {
+            int dx, dy, dz;
+            if (exposed) {
+                int anchor = anchors[random.nextInt(anchors.length)];
+                int[] side = Sight.OFFSETS[random.nextInt(Sight.OFFSETS.length)];
+                int c = vein.get(random.nextInt(vein.size()));
+                dx = (anchor & 15) + side[0] - (c & 15);
+                dz = ((anchor >> 4) & 15) + side[2] - ((c >> 4) & 15);
+                dy = (anchor >> 8) + side[1] - (c >> 8);
+                if (dy < -maxShift || dy > maxShift) continue;
+            } else {
+                dx = random.nextInt(-14, 15);
+                dz = random.nextInt(-14, 15);
+                dy = random.nextInt(-maxShift, maxShift + 1);
+            }
             if (dx * dx + dy * dy + dz * dz < MIN_DISTANCE_SQ) continue;
             List<Integer> targets = new ArrayList<Integer>(vein.size());
             Set<Integer> targetSet = new HashSet<Integer>();
@@ -438,13 +510,18 @@ final class OreShuffler implements Listener {
                 targetSet.add(t);
             }
             if (!ok) continue;
-            // The destination must be just as enclosed in natural rock.
+            // The destination must be just as natural: enclosed in rock, or (exposed vein) on a cave/fluid wall.
+            int open = 0;
             for (int t : targets) {
                 int x = t & 15, z = (t >> 4) & 15, y = t >> 8;
                 for (int[] off : Sight.OFFSETS) {
                     int n = index(x + off[0], y + off[1], z + off[2]);
                     if (targetSet.contains(n)) continue;
                     Material m = grid[n];
+                    if (exposed && OPEN.contains(m)) {
+                        open++;
+                        continue;
+                    }
                     if (veinSet.contains(n) || (!s.fillers.contains(m) && !s.natural.contains(m))) {
                         ok = false;
                         break;
@@ -452,9 +529,13 @@ final class OreShuffler implements Listener {
                 }
                 if (!ok) break;
             }
-            if (!ok) continue;
+            if (!ok || (exposed && open == 0)) continue;
 
             Move move = new Move();
+            move.exposed = exposed;
+            move.x = vein.get(0) & 15;
+            move.y = (vein.get(0) >> 8) + minY;
+            move.z = (vein.get(0) >> 4) & 15;
             for (int k = 0; k < vein.size(); k++) {
                 int c = vein.get(k);
                 int t = targets.get(k);
@@ -476,6 +557,28 @@ final class OreShuffler implements Listener {
             return move;
         }
         return null;
+    }
+
+    /** Open cells (air, water, lava) inside the chunk within the vein's height range plus the allowed shift. */
+    private static int[] openCells(Material[] grid, List<Integer> vein, int height, int maxShift) {
+        int lo = Integer.MAX_VALUE, hi = Integer.MIN_VALUE;
+        for (int c : vein) {
+            lo = Math.min(lo, c >> 8);
+            hi = Math.max(hi, c >> 8);
+        }
+        lo = Math.max(1, lo - maxShift - 1);
+        hi = Math.min(height - 2, hi + maxShift + 1);
+        int[] cells = new int[256 * (hi - lo + 1)];
+        int n = 0;
+        for (int y = lo; y <= hi; y++) {
+            for (int z = 1; z <= 14; z++) {
+                for (int x = 1; x <= 14; x++) {
+                    int i = index(x, y, z);
+                    if (OPEN.contains(grid[i])) cells[n++] = i;
+                }
+            }
+        }
+        return java.util.Arrays.copyOf(cells, n);
     }
 
     private static final Map<String, String> FAMILY_CACHE = new java.util.concurrent.ConcurrentHashMap<String, String>();

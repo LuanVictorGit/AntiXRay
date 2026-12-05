@@ -38,6 +38,9 @@ public class AntiXray extends JavaPlugin {
         oreShuffler = new OreShuffler(this);
         getServer().getPluginManager().registerEvents(oreShuffler, this);
         oreShuffler.queueLoaded();
+        lootSeeder = new LootSeeder(this);
+        getServer().getPluginManager().registerEvents(lootSeeder, this);
+        lootSeeder.processLoaded();
 
         try {
             entityHider = EntityHider.create(this);
@@ -128,6 +131,43 @@ public class AntiXray extends JavaPlugin {
 
     public ChunkManager getChunkManager() {
         return chunkManager;
+    }
+
+    private volatile long seedMask;
+    private LootSeeder lootSeeder;
+
+    public LootSeeder getLootSeeder() {
+        return lootSeeder;
+    }
+
+    /** Secret mixed into the seed hash sent to clients; created once and kept in plugins/AntiXray/seed-mask. */
+    public long getSeedMask() {
+        long mask = seedMask;
+        if (mask != 0L) return mask;
+        synchronized (this) {
+            if (seedMask != 0L) return seedMask;
+            java.io.File file = new java.io.File(getDataFolder(), "seed-mask");
+            try {
+                if (file.isFile()) {
+                    mask = Long.parseUnsignedLong(new String(java.nio.file.Files.readAllBytes(file.toPath()),
+                        java.nio.charset.StandardCharsets.US_ASCII).trim(), 16);
+                }
+            } catch (Throwable ignored) {
+                mask = 0L;
+            }
+            if (mask == 0L) {
+                java.security.SecureRandom random = new java.security.SecureRandom();
+                while (mask == 0L) mask = random.nextLong();
+                try {
+                    getDataFolder().mkdirs();
+                    java.nio.file.Files.write(file.toPath(), Long.toHexString(mask).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                } catch (Throwable t) {
+                    getLogger().warning("Could not save " + file + ": " + t);
+                }
+            }
+            seedMask = mask;
+            return mask;
+        }
     }
 
     public OreShuffler getOreShuffler() {

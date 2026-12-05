@@ -110,4 +110,69 @@ class OreShufflerTest {
         OreShuffler.plan(b, H, -64, new SplittableRandom(2), settings());
         assertFalse(Arrays.equals(a, b));
     }
+
+    /** A cave (air) tunnel along x at y 10..11, z 7..8 through the whole chunk. */
+    private static Material[] withCave() {
+        Material[] grid = rock(Material.STONE);
+        for (int x = 0; x < 16; x++) for (int y = 10; y <= 11; y++) for (int z = 7; z <= 8; z++)
+            grid[OreShuffler.index(x, y, z)] = Material.CAVE_AIR;
+        return grid;
+    }
+
+    @Test
+    void exposedVeinStaysWithoutExposedPass() {
+        Material[] grid = withCave();
+        grid[OreShuffler.index(5, 9, 7)] = Material.DIAMOND_ORE; // floor of the cave
+        List<OreShuffler.Move> moves = OreShuffler.plan(grid, H, -64, new SplittableRandom(5), settings(), false, true, false);
+        assertTrue(moves.isEmpty());
+        assertEquals(Material.DIAMOND_ORE, grid[OreShuffler.index(5, 9, 7)]);
+    }
+
+    @Test
+    void exposedVeinMovesToAnotherCaveWall() {
+        for (long seed = 1; seed <= 20; seed++) {
+            Material[] grid = withCave();
+            grid[OreShuffler.index(5, 9, 7)] = Material.DIAMOND_ORE;
+            grid[OreShuffler.index(5, 8, 7)] = Material.DIAMOND_ORE;
+            List<OreShuffler.Move> moves = OreShuffler.plan(grid, H, -64, new SplittableRandom(seed), settings(), false, false, true);
+            assertEquals(1, moves.size(), "seed " + seed);
+            assertTrue(moves.get(0).exposed);
+            assertEquals(Material.STONE, grid[OreShuffler.index(5, 9, 7)]);
+            assertEquals(Material.STONE, grid[OreShuffler.index(5, 8, 7)]);
+            assertEquals(2, count(grid, Material.DIAMOND_ORE));
+            // Still a cave ore: touches the cave, and nothing but rock, cave or its own vein.
+            int open = 0;
+            for (int i = 0; i < grid.length; i++) {
+                if (grid[i] != Material.DIAMOND_ORE) continue;
+                int x = i & 15, z = (i >> 4) & 15, y = i >> 8;
+                for (int[] off : Sight.OFFSETS) {
+                    Material n = grid[OreShuffler.index(x + off[0], y + off[1], z + off[2])];
+                    if (n == Material.CAVE_AIR) open++;
+                    else assertTrue(n == Material.STONE || n == Material.DIAMOND_ORE);
+                }
+            }
+            assertTrue(open > 0);
+        }
+    }
+
+    @Test
+    void exposedVeinNextToABuildStays() {
+        Material[] grid = withCave();
+        grid[OreShuffler.index(5, 9, 7)] = Material.DIAMOND_ORE;
+        grid[OreShuffler.index(4, 9, 7)] = Material.TORCH; // someone was here
+        List<OreShuffler.Move> moves = OreShuffler.plan(grid, H, -64, new SplittableRandom(9), settings(), false, true, true);
+        assertTrue(moves.isEmpty());
+    }
+
+    @Test
+    void exposedVeinWithoutAFreeCaveWallGoesIntoTheRock() {
+        Material[] grid = rock(Material.STONE);
+        grid[OreShuffler.index(7, 12, 7)] = Material.DIAMOND_ORE;
+        grid[OreShuffler.index(7, 13, 7)] = Material.CAVE_AIR; // a single air pocket: its only wall is the ore
+        List<OreShuffler.Move> moves = OreShuffler.plan(grid, H, -64, new SplittableRandom(4), settings(), false, true, true);
+        assertEquals(1, moves.size());
+        assertTrue(moves.get(0).exposed);
+        assertEquals(Material.STONE, grid[OreShuffler.index(7, 12, 7)]);
+        assertEquals(1, count(grid, Material.DIAMOND_ORE));
+    }
 }
