@@ -137,6 +137,11 @@ public class Command implements CommandExecutor, TabCompleter {
                 "unplaced", String.valueOf(shuffler.getUnplacedVeins()), "queued", String.valueOf(shuffler.getQueued()),
                 "main", String.format(Locale.ROOT, "%.2f", shuffler.getMainMillisPerSecond())));
         }
+        SeedSpots spots = plugin.getSeedSpots();
+        if (shuffler != null && spots != null && !spots.isEmpty() && plugin.getConfiguration().getShuffle().enabled) {
+            Text.send(sender, msg("status.seed-spots", "chunks", String.valueOf(spots.getChunkCount()),
+                "moved", String.valueOf(shuffler.getSeedVeinsMoved()), "removed", String.valueOf(shuffler.getSeedVeinsRemoved())));
+        }
         LootSeeder loot = plugin.getLootSeeder();
         if (loot != null && plugin.getConfiguration().isRandomizeLootSeeds()) {
             Text.send(sender, msg("status.loot", "count", String.valueOf(loot.getReseeded())));

@@ -276,4 +276,85 @@ class OreShufflerTest {
             }
         }
     }
+
+    private static int[] spots(java.util.List<Integer> cells, int minY) {
+        int[] out = new int[cells.size()];
+        for (int k = 0; k < out.length; k++) {
+            int c = cells.get(k);
+            out[k] = (((c >> 8) + minY) << 8) | (c & 255);
+        }
+        return out;
+    }
+
+    @Test
+    void oresOnSeedSpotsMoveAndNothingLandsOnOne() {
+        for (long seed = 1; seed <= 20; seed++) {
+            SplittableRandom r = new SplittableRandom(seed);
+            Material[] grid = rock(Material.STONE);
+            java.util.List<Integer> seedCells = new java.util.ArrayList<Integer>();
+            // Vacated seed spots (rock now) and a few ores still on their seed spot.
+            for (int k = 0; k < 300; k++) seedCells.add(OreShuffler.index(1 + r.nextInt(14), 1 + r.nextInt(H - 2), 1 + r.nextInt(14)));
+            java.util.List<Integer> onSpot = new java.util.ArrayList<Integer>();
+            for (int k = 0; k < 5; k++) {
+                int c = seedCells.get(k);
+                grid[c] = Material.DIAMOND_ORE;
+                onSpot.add(c);
+            }
+            java.util.List<Integer> elsewhere = new java.util.ArrayList<Integer>();
+            for (int k = 0; k < 20; k++) {
+                int c = OreShuffler.index(1 + r.nextInt(14), 1 + r.nextInt(H - 2), 1 + r.nextInt(14));
+                if (seedCells.contains(c) || grid[c] != Material.STONE) continue;
+                grid[c] = Material.GOLD_ORE;
+                elsewhere.add(c);
+            }
+            Config.Shuffle s = settings();
+            OreShuffler.View view = OreShuffler.View.simple(s);
+            view.seedSpots(spots(seedCells, -64), -64, H, true);
+            OreShuffler.plan(grid, H, -64, new SplittableRandom(seed), s, false, true, true, view);
+            for (int c : seedCells) assertFalse(s.ores.contains(grid[c]), "seed " + seed + " cell " + c);
+            // Only the veins on a seed spot were planned (gold that is not on one stays).
+            for (int c : elsewhere) {
+                boolean touches = false;
+                for (int[] off : Sight.OFFSETS) {
+                    int x = (c & 15) + off[0], y = (c >> 8) + off[1], z = ((c >> 4) & 15) + off[2];
+                    if (onSpot.contains(OreShuffler.index(x, y, z))) touches = true;
+                }
+                if (!touches) assertEquals(Material.GOLD_ORE, grid[c]);
+            }
+        }
+    }
+
+    @Test
+    void oreOnASeedSpotWithNoRoomIsTurnedIntoRock() {
+        Material[] grid = rock(Material.STONE);
+        int c = OreShuffler.index(7, 10, 7);
+        grid[c] = Material.DIAMOND_ORE;
+        java.util.List<Integer> all = new java.util.ArrayList<Integer>();
+        for (int i = 0; i < grid.length; i++) all.add(i); // every cell is a seed spot: nowhere to go
+        Config.Shuffle s = settings();
+        OreShuffler.View view = OreShuffler.View.simple(s);
+        view.seedSpots(spots(all, -64), -64, H, true);
+        List<OreShuffler.Move> moves = OreShuffler.plan(grid, H, -64, new SplittableRandom(3), s, false, true, true, view);
+        assertEquals(1, moves.size());
+        assertTrue(moves.get(0).removed);
+        assertEquals(Material.STONE, grid[c]);
+        assertEquals(0, count(grid, Material.DIAMOND_ORE));
+    }
+
+    @Test
+    void oreOnASeedSpotInsideBedrockOrClayIsTakenAway() {
+        Config.Shuffle s = settings();
+        s.natural = EnumSet.of(Material.BEDROCK, Material.CLAY);
+        for (Material around : new Material[] {Material.BEDROCK, Material.CLAY}) {
+            Material[] grid = rock(Material.DEEPSLATE);
+            int c = OreShuffler.index(7, 1, 7);
+            for (int[] off : Sight.OFFSETS) grid[OreShuffler.index(7 + off[0], 1 + off[1], 7 + off[2])] = around;
+            grid[c] = Material.DEEPSLATE_DIAMOND_ORE;
+            OreShuffler.View view = OreShuffler.View.simple(s);
+            view.seedSpots(spots(java.util.Collections.singletonList(c), -64), -64, H, true);
+            List<OreShuffler.Move> moves = OreShuffler.plan(grid, H, -64, new SplittableRandom(9), s, false, true, true, view);
+            assertEquals(1, moves.size(), around.name());
+            assertFalse(s.ores.contains(grid[c]), around.name());
+        }
+    }
 }

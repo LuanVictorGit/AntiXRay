@@ -130,6 +130,10 @@ smart-replacement: true
 # moved (as a whole, to another enclosed spot of the same chunk, a few blocks up or down); veins on a chunk border
 # wait until the neighbouring chunk is loaded; ores touching builds are never touched.
 # This CHANGES THE WORLD: back up your region files before enabling it.
+# Optional plugins/AntiXray/seed-spots/<world>.bin: the ore cells of the chunks generated before feature-seeds were
+# randomised, extracted from that backup (see README). No ore is ever moved into one of those cells, and any ore
+# found on one is moved away (or turned into rock when there is no room), even in chunks shuffled before.
+# The file is a map of the original ores: never publish it.
 ore-shuffle:
   enabled: false
   worlds:
@@ -229,6 +233,7 @@ messages:
     players: '<gray>Players tracked: <white>{players}</white></gray>'
     cost: '<gray>Cost: <white>{chunk}</white> ms per chunk (network threads) · line of sight <white>{sight}</white> ms per second (main thread)</gray>'
     shuffle: '<gray>Ore shuffle: <white>{chunks}</white> chunks done, <white>{veins}</white> veins moved (<white>{exposed}</white> exposed, <white>{unplaced}</white> without a spot), <white>{queued}</white> queued · <white>{main}</white> ms/s main thread</gray>'
+    seed-spots: '<gray>Seed spots known: <white>{chunks}</white> old chunks · veins taken off them: <white>{moved}</white> moved, <white>{removed}</white> removed</gray>'
     loot: '<gray>Loot seeds randomised: <white>{count}</white></gray>'
     seed-hash: '<gray>Seed hash hidden from clients: {state}</gray>'
     'on': '<green>yes</green>'

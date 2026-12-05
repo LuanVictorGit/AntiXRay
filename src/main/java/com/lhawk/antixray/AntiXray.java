@@ -35,6 +35,8 @@ public class AntiXray extends JavaPlugin {
         getServer().getPluginManager().registerEvents(blockManager, this);
         getServer().getPluginManager().registerEvents(chunkManager, this);
         getServer().getPluginManager().registerEvents(miningMonitor, this);
+        seedSpots = new SeedSpots(this);
+        seedSpots.loadAsync();
         oreShuffler = new OreShuffler(this);
         getServer().getPluginManager().registerEvents(oreShuffler, this);
         oreShuffler.queueLoaded();
@@ -136,6 +138,11 @@ public class AntiXray extends JavaPlugin {
 
     private volatile long seedMask;
     private LootSeeder lootSeeder;
+    private SeedSpots seedSpots;
+
+    public SeedSpots getSeedSpots() {
+        return seedSpots;
+    }
 
     public LootSeeder getLootSeeder() {
         return lootSeeder;

@@ -9,7 +9,7 @@ AntiXray rewrites chunk and block packets on network threads before they are tra
 ## 1. Project Overview & Current Status
 
 - **Plugin Name:** AntiXray
-- **Current Version:** `1.3.7`
+- **Current Version:** `1.4.1`
 - **Author:** `lHawk_`
 - **Contact Discord:** https://minebuilders.com.br/discord
 - **Status:** Production-Ready (Verified on Minecraft 26.3, Paper & Folia)
@@ -202,7 +202,14 @@ proximity-distance: 16
 
 ## 11. Version History
 
-- **v1.3.7** (Current)
+- **v1.4.1** (Current)
+  - A vein that touches only natural blocks and no plain rock (a pocket of bedrock, clay, gravel) is no longer taken for a build.
+- **v1.4.0**
+  - **Seed spots:** `plugins/AntiXray/seed-spots/<world>.bin` lists the ore cells of the chunks generated before feature-seeds were randomised, extracted with `tools/SeedSpotsExtract.java` from a copy of the region files taken before the first shuffle (`java tools/SeedSpotsExtract.java <region dir> <world>.bin diamond_ore,deepslate_diamond_ore,...`). No ore is ever moved into one of those cells, and every time a chunk loads, an ore found on one is moved away (or turned into the rock clients were shown when there is no room), even in chunks shuffled before. Loaded in the background (~1 s for 176k chunks); `/antixray status` shows the counts. The file is a map of the original ores: never publish it.
+  - Real server, six old regions (coal still on its seed spot proves they are old): 0/1353 diamonds on a seed-predicted spot (was 0.9–2.3% after 1.3.x, the same chance as any rock at that depth).
+- **v1.3.8**
+  - New chunk marker (`ores_shuffled_3`): one more pass under the 1.3.7 rules.
+- **v1.3.7**
   - `exposed-max-inhabited-seconds: -1` moves cave veins in every chunk; a vein an online player currently sees (revealed) or that has a player within 20 blocks is left alone. `surface-max-inhabited-seconds` (30) keeps the sandstone/terracotta rule separate.
   - A vein never lands where an ore was when the pass started, so on a first pass no diamond ends up on a seed-predicted spot by chance. Real server, two old frequented regions shuffled with 1.3.7: 0/210 and 0/249 diamonds at seed-predicted spots.
 - **v1.3.6**

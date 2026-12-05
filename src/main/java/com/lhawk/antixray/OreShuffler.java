@@ -123,7 +123,7 @@ final class OreShuffler implements Listener {
 
     OreShuffler(AntiXray plugin) {
         this.plugin = plugin;
-        this.key = new NamespacedKey(plugin, "ores_shuffled_2");
+        this.key = new NamespacedKey(plugin, "ores_shuffled_3");
         Scheduling.repeat(plugin, this::drain, 1L);
     }
 
@@ -131,6 +131,11 @@ final class OreShuffler implements Listener {
     long getVeinsMoved() { return veinsMoved.get(); }
     long getExposedMoved() { return exposedMoved.get(); }
     long getUnplacedVeins() { return unplacedVeins.get(); }
+    long getSeedVeinsMoved() { return seedVeinsMoved.get(); }
+    long getSeedVeinsRemoved() { return seedVeinsRemoved.get(); }
+
+    private final AtomicLong seedVeinsMoved = new AtomicLong();
+    private final AtomicLong seedVeinsRemoved = new AtomicLong();
 
     /**
      * True when this block update is the one a move made (same position, exact same block state, within 2 s) and
@@ -262,26 +267,35 @@ final class OreShuffler implements Listener {
             long inhabited = chunk.getInhabitedTime();
             boolean exposedAllowed = settings.exposedMaxInhabitedTicks < 0
                 || (settings.exposedMaxInhabitedTicks > 0 && inhabited < settings.exposedMaxInhabitedTicks);
+            int minY = world.getMinHeight();
+            int maxY = world.getMaxHeight();
+            int[] spots = plugin.getSeedSpots() != null ? plugin.getSeedSpots().get(world, cx, cz) : new int[0];
+            boolean seedPass = false;
             if (mark != null && (mark == FULL || (mark == DONE && !exposedAllowed))) {
-                done(world, cx, cz);
-                return;
+                // Already shuffled: only an ore sitting where the seed puts one (left there, or landed there by
+                // chance in an earlier pass) needs moving.
+                if (!oreOnSeedSpot(chunk, spots, settings, minY, maxY)) {
+                    done(world, cx, cz);
+                    return;
+                }
+                seedPass = true;
             }
             // Inner veins already moved: only the veins on the chunk border are left.
-            boolean borderOnly = mark != null && mark == BORDER_LEFT;
+            boolean borderOnly = !seedPass && mark != null && mark == BORDER_LEFT;
             // Enclosed veins are (re)done too: a vein that found no free spot the first time gets another chance.
             boolean enclosed = true;
-            boolean exposed = exposedAllowed;
-            byte finalMark = exposedAllowed ? FULL : DONE;
+            boolean exposed = exposedAllowed || seedPass;
+            byte finalMark = seedPass ? mark : exposedAllowed ? FULL : DONE;
             ChunkSnapshot snap = chunk.getChunkSnapshot(false, false, false);
             View view = productionView(world);
+            view.seedSpots(spots, minY, maxY - minY, seedPass);
             // Only a client that already has this chunk could compare it before/after the shuffle: when no player
             // is within view distance of it, any destination is fine (every vein gets moved).
             view.strict = anyPlayerHasChunk(world, cx, cz);
             // In a chunk players have stayed in, a vein touching sandstone, terracotta, obsidian... may be a build.
             view.allowSurface = inhabited < settings.surfaceMaxInhabitedTicks;
             boolean strictPlan = view.strict;
-            int minY = world.getMinHeight();
-            int maxY = world.getMaxHeight();
+            boolean seedOnly = seedPass;
             long seed = secure.nextLong();
             worker.execute(() -> {
                 List<Move> moves;
@@ -293,12 +307,22 @@ final class OreShuffler implements Listener {
                 }
                 unplacedVeins.addAndGet(view.unplaced);
                 List<Move> result = moves;
-                Scheduling.runAtChunk(plugin, world, cx, cz, () -> apply(world, cx, cz, result, attempt, finalMark, strictPlan));
+                Scheduling.runAtChunk(plugin, world, cx, cz, () -> apply(world, cx, cz, result, attempt, finalMark, strictPlan, seedOnly));
             });
         } catch (Throwable t) {
             logError(t);
             done(world, cx, cz);
         }
+    }
+
+    /** True when one of the shuffled ores sits on one of the chunk's seed spots. */
+    private static boolean oreOnSeedSpot(Chunk chunk, int[] spots, Config.Shuffle s, int minY, int maxY) {
+        for (int cell : spots) {
+            int y = SeedSpots.y(cell);
+            if (y < minY || y >= maxY) continue;
+            if (s.ores.contains(chunk.getBlock(SeedSpots.x(cell), y, SeedSpots.z(cell)).getType())) return true;
+        }
+        return false;
     }
 
     private boolean anyPlayerHasChunk(World world, int cx, int cz) {
@@ -342,7 +366,8 @@ final class OreShuffler implements Listener {
         inFlight.decrementAndGet();
     }
 
-    private void apply(World world, int cx, int cz, List<Move> moves, int attempt, byte finalMark, boolean strictPlan) {
+    private void apply(World world, int cx, int cz, List<Move> moves, int attempt, byte finalMark, boolean strictPlan,
+                       boolean seedPass) {
         long start = System.nanoTime();
         try {
             // A player arrived (teleport) between the copy and now: he may have the chunk already, so the plan must be
@@ -353,18 +378,19 @@ final class OreShuffler implements Listener {
                 done(world, cx, cz);
                 return;
             }
-            applyMoves(world, cx, cz, moves, attempt, finalMark);
+            applyMoves(world, cx, cz, moves, attempt, finalMark, seedPass);
         } finally {
             mainNanos.addAndGet(System.nanoTime() - start);
         }
     }
 
-    private void applyMoves(World world, int cx, int cz, List<Move> moves, int attempt, byte finalMark) {
+    private void applyMoves(World world, int cx, int cz, List<Move> moves, int attempt, byte finalMark, boolean seedPass) {
         try {
             if (moves == null || !world.isChunkLoaded(cx, cz)) return;
             Chunk chunk = world.getChunkAt(cx, cz);
             Byte mark = chunk.getPersistentDataContainer().get(key, PersistentDataType.BYTE);
-            if (mark != null && (mark == FULL || mark == finalMark)) return;
+            // (A seed pass runs on a marked chunk and leaves its mark as it is.)
+            if (!seedPass && mark != null && (mark == FULL || mark == finalMark)) return;
             List<Player> players = world.getPlayers();
             Config.Shuffle shuffle = plugin.getConfiguration().getShuffle();
             int bx = cx << 4;
@@ -423,10 +449,21 @@ final class OreShuffler implements Listener {
                 }
                 applied++;
                 if (move.exposed) exposedMoved.incrementAndGet();
+                if (move.seedSpot) {
+                    if (move.removed) seedVeinsRemoved.incrementAndGet();
+                    else seedVeinsMoved.incrementAndGet();
+                }
             }
             // A vein on the border waits for the next chunk to be loaded: leave the chunk unmarked so it is done
             // again later; only its border veins are looked at then, so veins already moved stay where they went.
-            if (!waitingForNeighbours) {
+            if (seedPass) {
+                // The mark stays; an ore still on a seed spot (seen by a player, waiting for a neighbour) is looked
+                // at again the next time the chunk loads.
+                if (waitingForNeighbours && attempt < MAX_RETRIES) {
+                    retries.add(new long[] {world.getUID().getMostSignificantBits(), world.getUID().getLeastSignificantBits(),
+                        cx, cz, System.currentTimeMillis() + RETRY_MILLIS, attempt + 1});
+                }
+            } else if (!waitingForNeighbours) {
                 // An exposed vein left because a player was close: only enclosed veins count as done, so the exposed
                 // ones are tried again the next time the chunk loads (if nobody stayed near it meanwhile).
                 byte newMark = finalMark == FULL && skippedNearPlayer ? DONE : finalMark;
@@ -522,6 +559,10 @@ final class OreShuffler implements Listener {
         final List<Cell> cells = new ArrayList<Cell>();
         /** The vein touched a cave, water or lava at its old place. */
         boolean exposed;
+        /** The vein sat on a seed spot. */
+        boolean seedSpot;
+        /** No free place for it: the vein was turned into the rock clients were shown (seed spots only). */
+        boolean removed;
         /** One block of the vein's old place (local x/z, world y), for the player distance check. */
         int x, y, z;
         /** Neighbours in the next chunks (local coordinates, may be -1 or 16): checked in the world when applying. */
@@ -595,6 +636,8 @@ final class OreShuffler implements Listener {
             }
             if (!movable || vein.size() > 64) continue;
             if (borderOnly && outside.isEmpty()) continue;
+            boolean onSpot = view.touchesSeedSpot(vein);
+            if (view.seedOnly && !onSpot) continue;
             Set<Integer> veinSet = new HashSet<Integer>(vein);
             int[] openSides = new int[1];
             if (surroundingFiller(grid, vein, veinSet, s, openSides, view.allowSurface) == null) continue; // a build: leave it
@@ -603,7 +646,10 @@ final class OreShuffler implements Listener {
             Move move = relocate(grid, vein, veinSet, height, minY, random, s, isExposed, view);
             // No free cave wall for it: better inside the rock than where the seed says.
             if (move == null && isExposed) move = relocate(grid, vein, veinSet, height, minY, random, s, false, view);
+            // A vein on a seed spot that fits nowhere else is better gone than where the seed says.
+            if (move == null && onSpot) move = remove(grid, vein, minY, isExposed, view);
             if (move != null) move.exposed = isExposed; // old place touched a cave: player check and open neighbours
+            if (move != null) move.seedSpot = onSpot;
             if (move == null) view.unplaced++;
             if (move != null) {
                 move.outside.addAll(outside);
@@ -618,8 +664,8 @@ final class OreShuffler implements Listener {
     }
 
     /**
-     * The most common natural rock around the vein, or null when anything around it is neither natural rock nor a
-     * natural opening (a build). Sides open to air, water or lava are counted in {@code openSides[0]}.
+     * The most common natural rock around the vein (stone when it only touches other natural blocks), or null when
+     * anything around it is neither natural rock nor a natural opening (a build). Sides open to air, water or lava are counted in {@code openSides[0]}.
      */
     private static Material surroundingFiller(Material[] grid, List<Integer> vein, Set<Integer> veinSet, Config.Shuffle s,
                                               int[] openSides, boolean allowSurface) {
@@ -642,7 +688,8 @@ final class OreShuffler implements Listener {
                 }
             }
         }
-        Material best = null;
+        // Only natural blocks around but no plain rock (a pocket of bedrock, clay, gravel...): natural all the same.
+        Material best = counts.isEmpty() ? Material.STONE : null;
         int bestCount = 0;
         for (Map.Entry<Material, Integer> e : counts.entrySet()) {
             if (e.getValue() > bestCount) {
@@ -651,6 +698,33 @@ final class OreShuffler implements Listener {
             }
         }
         return best;
+    }
+
+    /** The vein becomes what clients were shown there, if that changes nothing they can see. */
+    private static Move remove(Material[] grid, List<Integer> vein, int minY, boolean exposed, View view) {
+        int n = vein.size();
+        Material[] ores = new Material[n];
+        Material[] shown = new Material[n];
+        for (int k = 0; k < n; k++) {
+            ores[k] = grid[vein.get(k)];
+            shown[k] = view.seenBefore(vein.get(k));
+        }
+        for (int k = 0; k < n; k++) grid[vein.get(k)] = shown[k];
+        if (!view.unchangedAround(grid, vein, java.util.Collections.<Integer>emptyList(), grid.length >> 8)) {
+            for (int k = 0; k < n; k++) grid[vein.get(k)] = ores[k];
+            return null;
+        }
+        Move move = new Move();
+        move.exposed = exposed;
+        move.removed = true;
+        move.x = vein.get(0) & 15;
+        move.y = (vein.get(0) >> 8) + minY;
+        move.z = (vein.get(0) >> 4) & 15;
+        for (int k = 0; k < n; k++) {
+            int c = vein.get(k);
+            move.cells.add(new Cell(c & 15, (c >> 8) + minY, (c >> 4) & 15, ores[k], shown[k]));
+        }
+        return move;
     }
 
     private static Move relocate(Material[] grid, List<Integer> vein, Set<Integer> veinSet,
@@ -772,6 +846,26 @@ final class OreShuffler implements Listener {
         boolean strict = true;
         /** Nobody has stayed near this chunk: natural blocks players also build with count as natural. */
         boolean allowSurface = true;
+        /** Grid cells where the world seed puts an ore (old chunks): never a destination, and an ore there moves. */
+        private boolean[] seedCells;
+        /** Only veins on a seed spot are planned (chunk already shuffled). */
+        boolean seedOnly;
+
+        void seedSpots(int[] spots, int minY, int height, boolean only) {
+            seedOnly = only;
+            if (spots == null || spots.length == 0) return;
+            seedCells = new boolean[16 * 16 * height];
+            for (int cell : spots) {
+                int y = SeedSpots.y(cell) - minY;
+                if (y >= 0 && y < height) seedCells[index(SeedSpots.x(cell), y, SeedSpots.z(cell))] = true;
+            }
+        }
+
+        boolean touchesSeedSpot(List<Integer> vein) {
+            if (seedCells == null) return false;
+            for (int c : vein) if (c < seedCells.length && seedCells[c]) return true;
+            return false;
+        }
 
         View(Set<Material> fillers, Set<Material> hidden, Map<Material, Material> explicit, boolean smart,
              org.bukkit.World.Environment env) {
@@ -797,7 +891,7 @@ final class OreShuffler implements Listener {
 
         /** An ore was here when the plan started (its seed spot, on a first pass): never a destination. */
         boolean wasOre(int idx, Config.Shuffle s) {
-            return before != null && s.ores.contains(before[idx]);
+            return (before != null && s.ores.contains(before[idx])) || (seedCells != null && idx < seedCells.length && seedCells[idx]);
         }
 
         Material seenBefore(int idx) {
