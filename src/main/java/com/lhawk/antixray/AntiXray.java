@@ -170,6 +170,23 @@ public class AntiXray extends JavaPlugin {
         }
     }
 
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> fakeSeedHashes = new java.util.concurrent.ConcurrentHashMap<String, Long>();
+
+    /** Seed hash sent to clients for a world: first 8 bytes of SHA-256(secret, world name). Unrelated to the seed. */
+    public long fakeSeedHash(String worldName) {
+        String name = worldName == null ? "" : worldName;
+        return fakeSeedHashes.computeIfAbsent(name, n -> {
+            try {
+                java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+                sha.update(java.nio.ByteBuffer.allocate(8).putLong(getSeedMask()).array());
+                sha.update(n.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                return java.nio.ByteBuffer.wrap(sha.digest()).getLong();
+            } catch (Exception e) {
+                return getSeedMask() ^ n.hashCode();
+            }
+        });
+    }
+
     public OreShuffler getOreShuffler() {
         return oreShuffler;
     }

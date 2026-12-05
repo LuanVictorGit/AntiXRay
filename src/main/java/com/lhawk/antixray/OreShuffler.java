@@ -62,7 +62,9 @@ final class OreShuffler implements Listener {
     private static final byte FULL = 3;
     private static final int MAX_EXPOSED_ATTEMPTS = 200;
     /** An exposed vein is left alone when a player is this close: he might be looking at it. */
-    private static final int EXPOSED_PLAYER_DISTANCE_SQ = 48 * 48;
+    private static final int EXPOSED_PLAYER_DISTANCE_SQ = 20 * 20;
+    /** How long the block updates of a move are kept from clients (they are broadcast at the end of the tick). */
+    private static final long MUTE_MILLIS = 5_000L;
     /** Natural openings an exposed vein may touch. */
     static final Set<Material> OPEN = EnumSet.of(Material.AIR, Material.CAVE_AIR, Material.WATER, Material.LAVA);
 
@@ -80,6 +82,14 @@ final class OreShuffler implements Listener {
     private final AtomicLong chunksDone = new AtomicLong();
     private final AtomicLong veinsMoved = new AtomicLong();
     private final AtomicLong exposedMoved = new AtomicLong();
+    /**
+     * Blocks just changed by a move, per world: packed position -> (expiry millis << 1 | 1 when it became an ore).
+     * The server would broadcast those changes to every player who has the chunk, telling a client which hidden
+     * blocks became ores and which stopped being ores; {@link PacketHandler} drops them instead.
+     */
+    private final java.util.concurrent.ConcurrentHashMap<java.util.UUID, java.util.concurrent.ConcurrentHashMap<Long, Long>> muted =
+        new java.util.concurrent.ConcurrentHashMap<java.util.UUID, java.util.concurrent.ConcurrentHashMap<Long, Long>>();
+    private int muteSweep;
     private final AtomicInteger inFlight = new AtomicInteger();
     /** Time spent on the main/region threads (chunk copy + block changes), for /antixray status. */
     private final AtomicLong mainNanos = new AtomicLong();
@@ -99,6 +109,27 @@ final class OreShuffler implements Listener {
     long getChunksDone() { return chunksDone.get(); }
     long getVeinsMoved() { return veinsMoved.get(); }
     long getExposedMoved() { return exposedMoved.get(); }
+
+    /** True when this block update comes from a move (same kind of block: ore or not) and must not reach clients. */
+    boolean isMuted(World world, int x, int y, int z, boolean ore) {
+        java.util.concurrent.ConcurrentHashMap<Long, Long> map = muted.get(world.getUID());
+        if (map == null || map.isEmpty()) return false;
+        Long value = map.get(BlockManager.pack(x, y, z));
+        if (value == null || (value >>> 1) < System.currentTimeMillis()) return false;
+        return ((value & 1L) == 1L) == ore;
+    }
+
+    private void mute(World world, int x, int y, int z, boolean ore) {
+        muted.computeIfAbsent(world.getUID(), k -> new java.util.concurrent.ConcurrentHashMap<Long, Long>())
+            .put(BlockManager.pack(x, y, z), ((System.currentTimeMillis() + MUTE_MILLIS) << 1) | (ore ? 1L : 0L));
+    }
+
+    private void sweepMuted() {
+        long now = System.currentTimeMillis();
+        for (java.util.concurrent.ConcurrentHashMap<Long, Long> map : muted.values()) {
+            map.values().removeIf(v -> (v >>> 1) < now);
+        }
+    }
     int getQueued() { return queue.size() + inFlight.get(); }
 
     /** Main/region thread work in milliseconds per second since the plugin started. */
@@ -141,6 +172,10 @@ final class OreShuffler implements Listener {
     }
 
     private void drain() {
+        if (++muteSweep >= 20) {
+            muteSweep = 0;
+            sweepMuted();
+        }
         long now = System.currentTimeMillis();
         int pending = retries.size();
         for (int i = 0; i < pending; i++) {
@@ -239,11 +274,13 @@ final class OreShuffler implements Listener {
             Byte mark = chunk.getPersistentDataContainer().get(key, PersistentDataType.BYTE);
             if (mark != null && (mark == FULL || mark == finalMark)) return;
             List<Player> players = world.getPlayers();
+            Config.Shuffle shuffle = plugin.getConfiguration().getShuffle();
             int bx = cx << 4;
             int bz = cz << 4;
             StringBuilder journal = plugin.getConfiguration().getShuffle().journal ? new StringBuilder() : null;
             int applied = 0;
             boolean waitingForNeighbours = false;
+            boolean skippedNearPlayer = false;
             for (Move move : moves) {
                 // Skip a vein whose blocks changed since the snapshot (someone mined or built there).
                 boolean intact = true;
@@ -254,7 +291,10 @@ final class OreShuffler implements Listener {
                     }
                 }
                 if (!intact) continue;
-                if (move.exposed && playerNear(players, bx + move.x, move.y, bz + move.z)) continue;
+                if (move.exposed && playerNear(players, bx + move.x, move.y, bz + move.z)) {
+                    skippedNearPlayer = true;
+                    continue;
+                }
                 for (int[] o : move.outside) {
                     int wx = bx + o[0], wz = bz + o[2];
                     if (!world.isChunkLoaded(wx >> 4, wz >> 4)) {
@@ -273,6 +313,7 @@ final class OreShuffler implements Listener {
                 if (!intact) continue;
                 for (Cell c : move.cells) {
                     Block block = world.getBlockAt(bx + c.x, c.y, bz + c.z);
+                    mute(world, bx + c.x, c.y, bz + c.z, shuffle.ores.contains(c.to));
                     block.setType(c.to, false);
                     if (journal != null) journal.append(bx + c.x).append(' ').append(c.y).append(' ').append(bz + c.z).append(' ')
                         .append(c.from.name()).append(' ').append(c.to.name()).append('\n');
@@ -283,7 +324,10 @@ final class OreShuffler implements Listener {
             // A vein on the border waits for the next chunk to be loaded: leave the chunk unmarked so it is done
             // again later; only its border veins are looked at then, so veins already moved stay where they went.
             if (!waitingForNeighbours) {
-                chunk.getPersistentDataContainer().set(key, PersistentDataType.BYTE, finalMark);
+                // An exposed vein left because a player was close: only enclosed veins count as done, so the exposed
+                // ones are tried again the next time the chunk loads (if nobody stayed near it meanwhile).
+                byte newMark = finalMark == FULL && skippedNearPlayer ? DONE : finalMark;
+                chunk.getPersistentDataContainer().set(key, PersistentDataType.BYTE, newMark);
                 chunksDone.incrementAndGet();
             } else {
                 chunk.getPersistentDataContainer().set(key, PersistentDataType.BYTE, BORDER_LEFT);

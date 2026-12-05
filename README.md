@@ -9,7 +9,7 @@ AntiXray rewrites chunk and block packets on network threads before they are tra
 ## 1. Project Overview & Current Status
 
 - **Plugin Name:** AntiXray
-- **Current Version:** `1.3.0`
+- **Current Version:** `1.3.1`
 - **Author:** `lHawk_`
 - **Contact Discord:** https://minebuilders.com.br/discord
 - **Status:** Production-Ready (Verified on Minecraft 26.3, Paper & Folia)
@@ -67,6 +67,7 @@ src/main/java/com/lhawk/antixray/
 ├── Compatibility.java     # Fast bit-packed block state classifier & material replacement mapper
 ├── Config.java            # Thread-safe configuration manager and world filter
 ├── LootSeeder.java       # Secure random loot seeds for unopened structure containers
+├── Disguise.java         # Chunk-identical disguise for single block updates
 ├── EntityHider.java       # Adaptive motion-cached entity occlusion hider (Paper/Folia 1.21+)
 ├── MiningMonitor.java     # X-ray detector (hidden veins vs. filler blocks mined)
 ├── OreShuffler.java       # Optional anti "Ore Sim": moves enclosed veins once per chunk
@@ -201,7 +202,15 @@ proximity-distance: 16
 
 ## 11. Version History
 
-- **v1.3.0** (Current)
+- **v1.3.1** (Current)
+  - Fix (crash): on Spigot/Paper `runAtChunk` ran the task on the calling thread, so the ore shuffler (since 1.2.0) changed blocks from its worker thread; this could crash the server in `ServerChunkCache.broadcastChangedChunks`. Tasks from other threads now go to the main thread.
+  - Fix (leak): block updates made by the ore shuffler are no longer broadcast to players who already have the chunk (they told a client which hidden blocks just became ores). Bot test on freshly sent chunks: 15,384 rock/ore updates with 1.3.0, 0 with 1.3.1.
+  - Fix (probe leak): a block update for a hidden ore now shows exactly the disguise the chunk packet used (same neighbour rule, computed on the block's thread a tick later) instead of stone/deepslate by height, so probing clients cannot spot ores by comparing both.
+  - Seed hash sent to clients is SHA-256(secret, world name): no longer derived from the real hash.
+  - Exposed veins are only left alone with a player within 20 blocks (was 48), and such chunks are retried on their next load.
+  - Loot seeds: containers only (mobs were counted).
+  - Default storage list adds furnaces, blast furnaces, smokers, droppers, dispensers, crafters, hoppers and brewing stands (anti Storage ESP).
+- **v1.3.0**
   - Seed hash hidden from clients (`hide-seed-hash`, on by default): login/respawn packets carry hash XOR a secret kept in `seed-mask`.
   - Loot seeds of unopened structure containers and chest minecarts randomised once per chunk (`randomize-loot-seeds`, on by default).
   - Ore shuffler: exposed veins moved too in chunks nobody stayed near (`exposed-max-inhabited-seconds`); exposed veins without a free cave wall go into the rock; up to 120 placement attempts (was 40); chunks shuffled by 1.2.x get one more pass. Real server seed test: diamonds at seed-predicted spots 267/267 → 0/267 (fresh chunks) and 13 → 3 in chunks already shuffled by 1.2.x.

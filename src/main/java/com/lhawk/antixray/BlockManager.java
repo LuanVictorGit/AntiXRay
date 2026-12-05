@@ -293,12 +293,35 @@ public class BlockManager implements Listener {
     }
 
     private void sendReplacementBlock(Player player, Block block) {
-        int replacement = plugin.getCompatibility().getReplacementId(block.getType(), block.getY(), block.getWorld().getEnvironment());
+        int replacement;
+        try {
+            replacement = Disguise.of(plugin, block);
+        } catch (Throwable t) {
+            replacement = plugin.getCompatibility().getReplacementId(block.getType(), block.getY(), block.getWorld().getEnvironment());
+        }
         WrapperPlayServerBlockChange packet = new WrapperPlayServerBlockChange(
             new Vector3i(block.getX(), block.getY(), block.getZ()),
             replacement
         );
         PacketEvents.getAPI().getPlayerManager().sendPacket(player, packet);
+    }
+
+    /**
+     * A block update for a hidden ore was held back: send the same disguise the chunk packet used (computed here,
+     * on the block's thread), unless the block is no longer an ore (a newer update follows) or was revealed meanwhile.
+     */
+    public void sendDisguiseLater(Player player, int x, int y, int z) {
+        World world = player.getWorld();
+        Scheduling.runAtChunk(plugin, world, x >> 4, z >> 4, () -> {
+            try {
+                if (!player.isOnline() || player.getWorld() != world || !world.isChunkLoaded(x >> 4, z >> 4)) return;
+                Block block = world.getBlockAt(x, y, z);
+                if (!plugin.getCompatibility().isOre(block.getType()) || isRevealed(player, x, y, z)) return;
+                WrapperPlayServerBlockChange packet = new WrapperPlayServerBlockChange(new Vector3i(x, y, z), Disguise.of(plugin, block));
+                PacketEvents.getAPI().getPlayerManager().sendPacketSilently(player, packet);
+            } catch (Throwable ignored) {
+            }
+        });
     }
 
     private boolean isEnclosed(Block block) {

@@ -132,24 +132,42 @@ public class PacketHandler extends PacketListenerAbstract {
             } else if (type == PacketType.Play.Server.BLOCK_CHANGE) {
                 WrapperPlayServerBlockChange wrapper = new WrapperPlayServerBlockChange(event);
                 Vector3i pos = wrapper.getBlockPosition();
-                if (shouldHide(player, wrapper.getBlockId(), pos.getX(), pos.getY(), pos.getZ())) {
-                    wrapper.setBlockID(hide(player, world, wrapper.getBlockId(), pos.getX(), pos.getY(), pos.getZ()));
+                int action = blockUpdate(player, world, wrapper.getBlockId(), pos.getX(), pos.getY(), pos.getZ());
+                if (action == DROP) {
+                    event.setCancelled(true);
+                } else if (action != KEEP) {
+                    wrapper.setBlockID(action);
                     event.markForReEncode(true);
-                } else if (!plugin.getCompatibility().isOccluding(wrapper.getBlockId())) {
-                    plugin.getBlockManager().queueExposure(player, pos.getX(), pos.getY(), pos.getZ());
                 }
             } else {
                 WrapperPlayServerMultiBlockChange wrapper = new WrapperPlayServerMultiBlockChange(event);
                 EncodedBlock[] blocks = wrapper.getBlocks();
                 if (blocks == null) return;
                 boolean modified = false;
-                for (EncodedBlock b : blocks) {
-                    if (shouldHide(player, b.getBlockId(), b.getX(), b.getY(), b.getZ())) {
-                        b.setBlockId(hide(player, world, b.getBlockId(), b.getX(), b.getY(), b.getZ()));
+                java.util.List<EncodedBlock> kept = null;
+                for (int i = 0; i < blocks.length; i++) {
+                    EncodedBlock b = blocks[i];
+                    int action = blockUpdate(player, world, b.getBlockId(), b.getX(), b.getY(), b.getZ());
+                    if (action == DROP) {
+                        if (kept == null) {
+                            kept = new java.util.ArrayList<EncodedBlock>(blocks.length);
+                            for (int j = 0; j < i; j++) kept.add(blocks[j]);
+                        }
                         modified = true;
-                    } else if (!plugin.getCompatibility().isOccluding(b.getBlockId())) {
-                        plugin.getBlockManager().queueExposure(player, b.getX(), b.getY(), b.getZ());
+                        continue;
                     }
+                    if (action != KEEP) {
+                        b.setBlockId(action);
+                        modified = true;
+                    }
+                    if (kept != null) kept.add(b);
+                }
+                if (kept != null) {
+                    if (kept.isEmpty()) {
+                        event.setCancelled(true);
+                        return;
+                    }
+                    wrapper.setBlocks(kept.toArray(new EncodedBlock[0]));
                 }
                 if (modified) {
                     event.markForReEncode(true);
@@ -167,17 +185,17 @@ public class PacketHandler extends PacketListenerAbstract {
      * The login and respawn packets carry the first 8 bytes of SHA-256(world seed). Seed crackers (SeedCrackerX,
      * VeinSim...) use it to turn the 48 bits they get from structures into the full 64-bit seed, which then feeds
      * every seed based ore/structure finder. The client only uses it to blend biome colours, so it gets a value
-     * that is stable per world but unrelated to the seed (hash XOR a secret kept in plugins/AntiXray/seed-mask).
+     * that is stable per world but has nothing to do with the seed: SHA-256 of a secret (plugins/AntiXray/seed-mask)
+     * and the world's name, so even someone who knew the real hash learns nothing from it.
      */
     private void maskSeedHash(PacketSendEvent event, PacketTypeCommon type) {
         try {
-            long mask = plugin.getSeedMask();
             if (type == PacketType.Play.Server.JOIN_GAME) {
                 WrapperPlayServerJoinGame wrapper = new WrapperPlayServerJoinGame(event);
-                wrapper.setHashedSeed(wrapper.getHashedSeed() ^ mask);
+                wrapper.setHashedSeed(plugin.fakeSeedHash(wrapper.getWorldName()));
             } else {
                 WrapperPlayServerRespawn wrapper = new WrapperPlayServerRespawn(event);
-                wrapper.setHashedSeed(wrapper.getHashedSeed() ^ mask);
+                wrapper.setHashedSeed(plugin.fakeSeedHash(wrapper.getWorldName().orElse("")));
             }
             event.markForReEncode(true);
         } catch (Throwable t) {
@@ -249,6 +267,48 @@ public class PacketHandler extends PacketListenerAbstract {
         }
     }
 
+    private static final int KEEP = -1;
+    private static final int DROP = -2;
+
+    /**
+     * Decides what a client gets for one block update: KEEP (send as it is), DROP (send nothing) or the state id
+     * to send instead.
+     *  - Updates made by the ore shuffler are dropped unless the player can see that block: they would tell a
+     *    client which hidden blocks just became ores.
+     *  - A hidden ore is held back and its disguise sent a tick later from the block's thread, computed like the
+     *    chunk packet did (the block next to it), so a probe never sees a different block than the chunk showed.
+     */
+    private int blockUpdate(Player player, World world, int blockId, int x, int y, int z) {
+        Compatibility compat = plugin.getCompatibility();
+        OreShuffler shuffler = plugin.getOreShuffler();
+        boolean ore = compat.isOre(blockId);
+        if (shuffler != null && shuffler.isMuted(world, x, y, z, ore)) {
+            if (ore) {
+                trackHidden(player, blockId, x, y, z);
+                return DROP;
+            }
+            if (!plugin.getBlockManager().isRevealed(player, x, y, z)) return DROP;
+        }
+        if (shouldHide(player, blockId, x, y, z)) {
+            trackHidden(player, blockId, x, y, z);
+            if (!plugin.getConfiguration().isSmartReplacement() || compat.hasExplicitReplacement(blockId)) {
+                return compat.getReplacementId(blockId, y, world.getEnvironment());
+            }
+            plugin.getBlockManager().sendDisguiseLater(player, x, y, z);
+            return DROP;
+        }
+        if (!compat.isOccluding(blockId)) {
+            plugin.getBlockManager().queueExposure(player, x, y, z);
+        }
+        return KEEP;
+    }
+
+    private void trackHidden(Player player, int blockId, int x, int y, int z) {
+        if (plugin.getConfiguration().getProximityDistance() > 0) {
+            plugin.getBlockManager().addHiddenOre(player, x, y, z, plugin.getCompatibility().isLongRange(blockId));
+        }
+    }
+
     private boolean shouldHide(Player player, int blockId, int x, int y, int z) {
         if (!plugin.getCompatibility().isOre(blockId)) {
             plugin.getBlockManager().unmarkRevealed(player.getUniqueId(), x, y, z);
@@ -257,10 +317,4 @@ public class PacketHandler extends PacketListenerAbstract {
         return !plugin.getBlockManager().isRevealed(player, x, y, z);
     }
 
-    private int hide(Player player, World world, int blockId, int x, int y, int z) {
-        if (plugin.getConfiguration().getProximityDistance() > 0) {
-            plugin.getBlockManager().addHiddenOre(player, x, y, z, plugin.getCompatibility().isLongRange(blockId));
-        }
-        return plugin.getCompatibility().getReplacementId(blockId, y, world.getEnvironment());
-    }
 }

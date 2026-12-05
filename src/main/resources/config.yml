@@ -60,6 +60,14 @@ hidden-blocks:
   - ENDER_CHEST=AIR
   - '*SHULKER_BOX=AIR'
   - '*COPPER_CHEST=AIR'
+  - FURNACE
+  - BLAST_FURNACE
+  - SMOKER
+  - DROPPER
+  - DISPENSER
+  - CRAFTER
+  - HOPPER=AIR
+  - BREWING_STAND=AIR
 
 # Maximum distance (in blocks, up to 64) at which exposed hidden blocks are shown while in line of sight.
 proximity-distance: 16
@@ -90,6 +98,14 @@ long-range-blocks:
   - LAPIS_BLOCK
   - REDSTONE_BLOCK
   - NETHERITE_BLOCK
+  - FURNACE
+  - BLAST_FURNACE
+  - SMOKER
+  - DROPPER
+  - DISPENSER
+  - CRAFTER
+  - HOPPER
+  - BREWING_STAND
 
 # Also remove hidden chests/spawners/vaults from the block entity list of the chunk packet and drop the
 # packets that point at them (spawner mob data, chest lid animation, spawner particles). Without this,

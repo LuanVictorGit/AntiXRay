@@ -72,7 +72,8 @@ final class LootSeeder implements Listener {
         if (!plugin.getConfiguration().isWorldProtected(event.getWorld())) return;
         try {
             for (Entity entity : event.getEntities()) {
-                if (entity instanceof Lootable) {
+                // Containers only (chest/hopper minecarts, chest boats): mobs are Lootable too, for their drops.
+                if (entity instanceof Lootable && !(entity instanceof org.bukkit.entity.LivingEntity)) {
                     Lootable lootable = (Lootable) entity;
                     if (lootable.getLootTable() != null) {
                         lootable.setSeed(secure.nextLong());

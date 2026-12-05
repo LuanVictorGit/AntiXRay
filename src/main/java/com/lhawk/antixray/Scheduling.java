@@ -55,7 +55,11 @@ final class Scheduling {
         Bukkit.getScheduler().runTaskTimer(plugin, task, periodTicks, periodTicks);
     }
 
-    /** Runs a task on the thread that owns a chunk (now, when already on the main thread of Spigot/Paper). */
+    /**
+     * Runs a task on the thread that owns a chunk: on Spigot/Paper right away when called on the main thread,
+     * otherwise on the next tick. Never on the calling thread when that is not the main thread: changing blocks
+     * off the main thread corrupts the server's chunk state (crash in ServerChunkCache.broadcastChangedChunks).
+     */
     static void runAtChunk(Plugin plugin, World world, int chunkX, int chunkZ, Runnable task) {
         init();
         if (folia) {
@@ -69,7 +73,11 @@ final class Scheduling {
                 return;
             }
         }
-        task.run();
+        if (Bukkit.isPrimaryThread()) {
+            task.run();
+        } else if (plugin.isEnabled()) {
+            Bukkit.getScheduler().runTask(plugin, task);
+        }
     }
 
     private static synchronized void init() {
