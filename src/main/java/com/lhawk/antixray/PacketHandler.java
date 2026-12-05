@@ -129,6 +129,8 @@ public class PacketHandler extends PacketListenerAbstract {
                 if (shouldHide(player, wrapper.getBlockId(), pos.getX(), pos.getY(), pos.getZ())) {
                     wrapper.setBlockID(hide(player, world, wrapper.getBlockId(), pos.getX(), pos.getY(), pos.getZ()));
                     event.markForReEncode(true);
+                } else if (!plugin.getCompatibility().isOccluding(wrapper.getBlockId())) {
+                    plugin.getBlockManager().queueExposure(player, pos.getX(), pos.getY(), pos.getZ());
                 }
             } else {
                 WrapperPlayServerMultiBlockChange wrapper = new WrapperPlayServerMultiBlockChange(event);
@@ -139,6 +141,8 @@ public class PacketHandler extends PacketListenerAbstract {
                     if (shouldHide(player, b.getBlockId(), b.getX(), b.getY(), b.getZ())) {
                         b.setBlockId(hide(player, world, b.getBlockId(), b.getX(), b.getY(), b.getZ()));
                         modified = true;
+                    } else if (!plugin.getCompatibility().isOccluding(b.getBlockId())) {
+                        plugin.getBlockManager().queueExposure(player, b.getX(), b.getY(), b.getZ());
                     }
                 }
                 if (modified) {

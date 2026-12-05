@@ -27,6 +27,20 @@ public class Compatibility {
         "stone", "deepslate", "tuff", "granite", "diorite", "andesite", "calcite", "netherrack",
         "basalt", "smooth_basalt", "blackstone", "end_stone", "dripstone_block"));
 
+    /**
+     * Full opaque blocks that Bukkit's isOccluding() reports as see-through, because it is based on "conducts
+     * redstone": TNT, observers, pistons, light blocks... Without this, rays (and so x-ray) would pass through them.
+     */
+    private static final java.util.Set<String> OPAQUE_NON_CONDUCTORS = new java.util.HashSet<String>(java.util.Arrays.asList(
+        "tnt", "observer", "piston", "sticky_piston", "glowstone", "sea_lantern", "redstone_lamp", "redstone_block",
+        "shroomlight", "ochre_froglight", "verdant_froglight", "pearlescent_froglight", "jack_o_lantern",
+        "carved_pumpkin", "pumpkin", "melon", "target", "magma_block", "soul_sand", "soul_soil", "mud", "packed_mud",
+        "honeycomb_block", "beehive", "bee_nest", "crafter", "sculk_catalyst", "respawn_anchor", "lodestone",
+        "dried_kelp_block", "hay_block", "bone_block", "crying_obsidian", "reinforced_deepslate", "barrel",
+        "budding_amethyst", "amethyst_block", "copper_bulb", "exposed_copper_bulb", "weathered_copper_bulb",
+        "oxidized_copper_bulb", "waxed_copper_bulb", "waxed_exposed_copper_bulb", "waxed_weathered_copper_bulb",
+        "waxed_oxidized_copper_bulb"));
+
     private final AntiXray plugin;
     private final ClientVersion serverVersion;
 
@@ -204,7 +218,9 @@ public class Compatibility {
      */
     private static boolean isOccludingMaterial(Material material) {
         try {
-            return material.isBlock() && material.isOccluding();
+            if (!material.isBlock()) return false;
+            if (OPAQUE_NON_CONDUCTORS.contains(Config.normalize(material.name()))) return true;
+            return material.isOccluding();
         } catch (Throwable t) {
             return material.isSolid();
         }

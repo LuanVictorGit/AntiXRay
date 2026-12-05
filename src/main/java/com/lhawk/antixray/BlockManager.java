@@ -42,6 +42,7 @@ public class BlockManager implements Listener {
 
     private static final long CHECK_INTERVAL_MS = 250;
     private static final int HIDE_MARGIN = 16;
+    private static final int MAX_PENDING = 8192;
 
     private final AntiXray plugin;
     private final Map<UUID, PlayerData> players = new ConcurrentHashMap<UUID, PlayerData>();
@@ -321,9 +322,54 @@ public class BlockManager implements Listener {
      */
     void tick(Player player) {
         PlayerData data = players.get(player.getUniqueId());
-        if (data == null || data.chunks.isEmpty()) return;
+        if (data == null) return;
+        if (!data.pending.isEmpty()) drainExposures(player, data);
+        if (data.chunks.isEmpty()) return;
         // Covers teleports (/home, /warp...) and new chunks: check() returns at once when nothing changed.
         check(player, player.getLocation(), true);
+    }
+
+    /**
+     * Any block the server sends as open (air, water, a slab...) may expose a hidden block next to it, whatever
+     * changed it: /setblock, WorldEdit, lit TNT, fluids, other plugins. Called from the packet thread; the
+     * neighbours are looked at on the next tick. Positions are de-duplicated, so redstone spam costs nothing.
+     */
+    public void queueExposure(Player player, int x, int y, int z) {
+        PlayerData data = players.get(player.getUniqueId());
+        if (data == null || data.pending.size() >= MAX_PENDING) return;
+        data.pending.add(pack(x, y, z));
+    }
+
+    private void drainExposures(Player player, PlayerData data) {
+        World world = player.getWorld();
+        Compatibility compat = plugin.getCompatibility();
+        int range = plugin.getConfiguration().getLongRangeDistance() + HIDE_MARGIN;
+        Location loc = player.getLocation();
+        int px = loc.getBlockX();
+        int py = loc.getBlockY();
+        int pz = loc.getBlockZ();
+        boolean any = false;
+        java.util.Iterator<Long> it = data.pending.iterator();
+        while (it.hasNext()) {
+            long pos = it.next();
+            it.remove();
+            int x = unpackX(pos);
+            int y = unpackY(pos);
+            int z = unpackZ(pos);
+            if (Math.abs(x - px) > range || Math.abs(y - py) > range || Math.abs(z - pz) > range) continue;
+            for (int[] off : Sight.OFFSETS) {
+                int nx = x + off[0];
+                int ny = y + off[1];
+                int nz = z + off[2];
+                if (!world.isChunkLoaded(nx >> 4, nz >> 4)) continue;
+                Material type = world.getBlockAt(nx, ny, nz).getType();
+                if (!compat.isOre(type) || isRevealed(player, nx, ny, nz)) continue;
+                addHiddenOre(player, nx, ny, nz, compat.isLongRange(type));
+                any = true;
+            }
+        }
+        // Even an ore already tracked may have just come into sight (a wall in front of it was removed).
+        if (any || !data.chunks.isEmpty()) data.lastCheckVersion = -1;
     }
 
     private void check(Player player, Location to, boolean force) {
@@ -492,6 +538,7 @@ public class BlockManager implements Listener {
         final AtomicInteger version = new AtomicInteger();
         volatile UUID worldId;
         int sightRuns;
+        final Set<Long> pending = ConcurrentHashMap.newKeySet();
         volatile long lastProximityCheck;
         volatile int lastCheckVersion = -1;
         World lastCheckWorld;
