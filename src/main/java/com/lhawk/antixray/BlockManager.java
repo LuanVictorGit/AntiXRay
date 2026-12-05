@@ -341,13 +341,12 @@ public class BlockManager implements Listener {
     }
 
     private void drainExposures(Player player, PlayerData data) {
+        if (plugin.getConfiguration().getProximityDistance() <= 0) {
+            data.pending.clear();
+            return;
+        }
         World world = player.getWorld();
         Compatibility compat = plugin.getCompatibility();
-        int range = plugin.getConfiguration().getLongRangeDistance() + HIDE_MARGIN;
-        Location loc = player.getLocation();
-        int px = loc.getBlockX();
-        int py = loc.getBlockY();
-        int pz = loc.getBlockZ();
         boolean any = false;
         java.util.Iterator<Long> it = data.pending.iterator();
         while (it.hasNext()) {
@@ -356,7 +355,6 @@ public class BlockManager implements Listener {
             int x = unpackX(pos);
             int y = unpackY(pos);
             int z = unpackZ(pos);
-            if (Math.abs(x - px) > range || Math.abs(y - py) > range || Math.abs(z - pz) > range) continue;
             for (int[] off : Sight.OFFSETS) {
                 int nx = x + off[0];
                 int ny = y + off[1];

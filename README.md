@@ -9,7 +9,7 @@ AntiXray rewrites chunk and block packets on network threads before they are tra
 ## 1. Project Overview & Current Status
 
 - **Plugin Name:** AntiXray
-- **Current Version:** `1.1.6`
+- **Current Version:** `1.1.7`
 - **Author:** `lHawk_`
 - **Contact Discord:** https://minebuilders.com.br/discord
 - **Status:** Production-Ready (Verified on Minecraft 26.3, Paper & Folia)
@@ -196,7 +196,9 @@ proximity-distance: 16
 
 ## 11. Version History
 
-- **v1.1.6** (Current)
+- **v1.1.7** (Current)
+  - Universal reveal no longer drops openings far from the player (an ore exposed while nobody was near is tracked for whoever comes later); queue skipped when `proximity-distance` is 0.
+- **v1.1.6**
   - Universal reveal: any block the server sends as open (air, fluid, partial block) queues its neighbours for a line of sight check, so ores exposed by /setblock, WorldEdit, lit TNT, fluids or other plugins appear when seen (de-duplicated, capped per player).
   - Fix: full opaque blocks that Bukkit reports as see-through because they do not conduct redstone (TNT, observers, pistons, glowstone, sea lanterns, redstone lamps/blocks, froglights...) now block sight, so x-ray cannot see through them.
 - **v1.1.5**
