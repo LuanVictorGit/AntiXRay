@@ -2,6 +2,12 @@ package com.lhawk.antixray;
 
 import com.github.retrooper.packetevents.protocol.world.chunk.BaseChunk;
 import com.github.retrooper.packetevents.protocol.world.chunk.Column;
+import com.github.retrooper.packetevents.protocol.world.chunk.HeightmapType;
+import com.github.retrooper.packetevents.protocol.world.chunk.TileEntity;
+import com.github.retrooper.packetevents.protocol.world.chunk.impl.v_1_18.Chunk_v1_18;
+import com.github.retrooper.packetevents.protocol.world.chunk.palette.DataPalette;
+import com.github.retrooper.packetevents.protocol.world.chunk.palette.GlobalPalette;
+import com.github.retrooper.packetevents.protocol.world.chunk.palette.Palette;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerChunkData;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerChunkDataBulk;
 import org.bukkit.World;
@@ -42,7 +48,14 @@ public class ChunkManager implements Listener {
     public boolean processChunk(Player player, WrapperPlayServerChunkData wrapper) {
         Column column = wrapper.getColumn();
         if (column == null) return false;
-        return processColumn(player, column.getX(), column.getZ(), column.getChunks());
+        BaseChunk[] sections = column.getChunks();
+        Column stripped = stripBlockEntities(player.getWorld(), column, sections);
+        boolean modified = processColumn(player, column.getX(), column.getZ(), sections);
+        if (stripped != null) {
+            wrapper.setColumn(stripped);
+            return true;
+        }
+        return modified;
     }
 
     public boolean processChunkBulk(Player player, WrapperPlayServerChunkDataBulk bulk) {
@@ -58,6 +71,48 @@ public class ChunkManager implements Listener {
         return modified;
     }
 
+    /**
+     * The chunk packet also lists the block entities (chests, spawners, vaults...) with their position and type.
+     * Hacked clients read that list directly, so the hidden ones are removed from it. Returns a copy of the column
+     * without them, or null when nothing has to be removed. Must run before the blocks are replaced.
+     */
+    private Column stripBlockEntities(World world, Column column, BaseChunk[] sections) {
+        if (!plugin.getConfiguration().isHideBlockEntities() || column.hasBiomeData()) return null;
+        TileEntity[] tiles = column.getTileEntities();
+        if (tiles == null || tiles.length == 0 || sections == null) return null;
+
+        Compatibility compat = plugin.getCompatibility();
+        int minSection = getMinHeight(world) >> 4;
+        List<TileEntity> kept = null;
+        for (int i = 0; i < tiles.length; i++) {
+            TileEntity tile = tiles[i];
+            boolean hide = false;
+            try {
+                int s = (tile.getY() >> 4) - minSection;
+                if (s >= 0 && s < sections.length && sections[s] != null) {
+                    hide = compat.isOre(sections[s].getBlockId(tile.getX(), tile.getY() & 15, tile.getZ()));
+                }
+            } catch (Throwable ignored) {
+            }
+            if (hide) {
+                if (kept == null) {
+                    kept = new ArrayList<TileEntity>(tiles.length);
+                    for (int j = 0; j < i; j++) kept.add(tiles[j]);
+                }
+            } else if (kept != null) {
+                kept.add(tile);
+            }
+        }
+        if (kept == null) return null;
+
+        TileEntity[] remaining = kept.toArray(new TileEntity[0]);
+        if (!column.hasHeightMaps()) {
+            return new Column(column.getX(), column.getZ(), column.isFullChunk(), sections, remaining);
+        }
+        Map<HeightmapType, long[]> heightmaps = column.getHeightmaps();
+        return new Column(column.getX(), column.getZ(), column.isFullChunk(), sections, remaining, heightmaps);
+    }
+
     private boolean processColumn(Player player, int chunkX, int chunkZ, BaseChunk[] sections) {
         if (sections == null || sections.length == 0) return false;
 
@@ -67,14 +122,29 @@ public class ChunkManager implements Listener {
         Map<Long, ChunkBorders> cache = getBorderCache(world);
         Compatibility compat = plugin.getCompatibility();
         boolean proximity = plugin.getConfiguration().getProximityDistance() > 0;
+        boolean smart = plugin.getConfiguration().isSmartReplacement();
         ChunkBorders borders = new ChunkBorders(sections.length);
         List<Long> exposedOres = null;
+        List<Long> farOres = null;
         boolean modified = false;
 
         for (int s = 0; s < sections.length; s++) {
             BaseChunk section = sections[s];
             if (section == null || section.isEmpty()) continue;
             int baseY = (minSection + s) << 4;
+
+            if (!mayContainOre(section, compat)) {
+                // No hidden block in this section: only the chunk borders are needed for the neighbours.
+                for (int y = 0; y < 16; y++) {
+                    for (int i = 0; i < 16; i++) {
+                        borders.set(s, 0, y, i, compat.isOccluding(section.getBlockId(0, y, i)));
+                        borders.set(s, 15, y, i, compat.isOccluding(section.getBlockId(15, y, i)));
+                        borders.set(s, i, y, 0, compat.isOccluding(section.getBlockId(i, y, 0)));
+                        borders.set(s, i, y, 15, compat.isOccluding(section.getBlockId(i, y, 15)));
+                    }
+                }
+                continue;
+            }
 
             for (int y = 0; y < 16; y++) {
                 for (int z = 0; z < 16; z++) {
@@ -92,10 +162,20 @@ public class ChunkManager implements Listener {
                         if (!isEnclosed(cache, sections, s, chunkX, chunkZ, x, y, z)) {
                             if (!proximity) continue;
                             if (exposedOres == null) exposedOres = new ArrayList<Long>();
-                            exposedOres.add(BlockManager.pack(worldX, worldY, worldZ));
+                            long packed = BlockManager.pack(worldX, worldY, worldZ);
+                            exposedOres.add(packed);
+                            if (compat.isLongRange(blockId)) {
+                                if (farOres == null) farOres = new ArrayList<Long>();
+                                farOres.add(packed);
+                            }
                         }
 
-                        section.set(x, y, z, compat.getReplacementId(blockId, worldY, env));
+                        int replacement = -1;
+                        if (smart && !compat.hasExplicitReplacement(blockId)) {
+                            replacement = surroundingFiller(section, compat, x, y, z);
+                        }
+                        if (replacement < 0) replacement = compat.getReplacementId(blockId, worldY, env);
+                        section.set(x, y, z, replacement);
                         modified = true;
                         blocksHidden.incrementAndGet();
                     }
@@ -104,10 +184,44 @@ public class ChunkManager implements Listener {
         }
 
         cache.put(chunkKey(chunkX, chunkZ), borders);
-        plugin.getBlockManager().setHiddenOres(player, chunkX, chunkZ, exposedOres);
+        plugin.getBlockManager().setHiddenOres(player, chunkX, chunkZ, exposedOres, farOres);
         chunksProcessed.incrementAndGet();
         if (modified) chunksModified.incrementAndGet();
         return modified;
+    }
+
+    /** False only when the section palette proves that no hidden block is in it. */
+    private static boolean mayContainOre(BaseChunk section, Compatibility compat) {
+        if (!(section instanceof Chunk_v1_18)) return true;
+        try {
+            DataPalette data = ((Chunk_v1_18) section).getChunkData();
+            if (data == null) return true;
+            Palette palette = data.palette;
+            if (palette == null || palette instanceof GlobalPalette) return true;
+            int size = palette.size();
+            if (size <= 0 || size > 1024) return true;
+            for (int i = 0; i < size; i++) {
+                if (compat.isOre(palette.idToState(i))) return true;
+            }
+            return false;
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /**
+     * Picks the natural block (stone, deepslate, tuff, granite, netherrack...) right next to the ore, so the
+     * disguise matches its surroundings instead of standing out as a lone stone block inside tuff or deepslate.
+     */
+    private static int surroundingFiller(BaseChunk section, Compatibility compat, int x, int y, int z) {
+        int id;
+        if (y > 0 && compat.isFiller(id = section.getBlockId(x, y - 1, z))) return id;
+        if (y < 15 && compat.isFiller(id = section.getBlockId(x, y + 1, z))) return id;
+        if (x > 0 && compat.isFiller(id = section.getBlockId(x - 1, y, z))) return id;
+        if (x < 15 && compat.isFiller(id = section.getBlockId(x + 1, y, z))) return id;
+        if (z > 0 && compat.isFiller(id = section.getBlockId(x, y, z - 1))) return id;
+        if (z < 15 && compat.isFiller(id = section.getBlockId(x, y, z + 1))) return id;
+        return -1;
     }
 
     private boolean isEnclosed(Map<Long, ChunkBorders> cache, BaseChunk[] sections, int s, int chunkX, int chunkZ, int x, int y, int z) {

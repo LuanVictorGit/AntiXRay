@@ -5,7 +5,8 @@ worlds:
   - world_the_end
 
 # Blocks hidden from players until they can actually see them.
-# Use BLOCK=REPLACEMENT to choose what is shown instead (default: stone, deepslate, netherrack or end stone).
+# Use BLOCK=REPLACEMENT to choose what is shown instead (default: the natural block around it, or stone,
+# deepslate, netherrack or end stone). "*" works as a wildcard, e.g. "*_SHULKER_BOX".
 hidden-blocks:
   - COAL_ORE
   - DEEPSLATE_COAL_ORE
@@ -44,6 +45,7 @@ hidden-blocks:
   - INFESTED_CHISELED_STONE_BRICKS=CHISELED_STONE_BRICKS
   - INFESTED_DEEPSLATE=DEEPSLATE
   - MOSSY_COBBLESTONE
+  - REINFORCED_DEEPSLATE
   - SPAWNER=AIR
   - TRIAL_SPAWNER=AIR
   - VAULT=AIR
@@ -57,3 +59,116 @@ hidden-blocks:
 
 # Maximum distance (in blocks, up to 64) at which exposed hidden blocks are shown while in line of sight.
 proximity-distance: 16
+
+# Blocks that are few but stand out when missing (chests, spawners, rails...) are shown in line of sight from
+# further away (up to 96). Still only when nothing blocks the view, so hacks cannot see them through walls.
+long-range-distance: 48
+long-range-blocks:
+  - CHEST
+  - TRAPPED_CHEST
+  - SPAWNER
+  - TRIAL_SPAWNER
+  - VAULT
+  - RAIL
+  - POWERED_RAIL
+  - DETECTOR_RAIL
+  - ACTIVATOR_RAIL
+  - COBWEB
+
+# Also remove hidden chests/spawners/vaults from the block entity list of the chunk packet and drop the
+# packets that point at them (spawner mob data, chest lid animation, spawner particles). Without this,
+# "storage ESP" and packet-reading hacks still find them.
+hide-block-entities: true
+
+# Disguise each ore as the natural block next to it (tuff, granite, deepslate...) instead of plain stone,
+# so it does not stand out as a lone stone block.
+smart-replacement: true
+
+# X-ray detection: watches how players mine and alerts staff (antixray.notify) when someone keeps reaching
+# ores hidden inside solid rock with far too little digging. Works against texture packs, x-ray hacks and
+# seed based ore finders, which the hiding alone cannot stop.
+detection:
+  enabled: true
+  # Time window looked at, in minutes.
+  window-minutes: 20
+  # Ores closer than this to one already mined belong to the same vein.
+  vein-radius: 4
+  # Minutes before the same player/ore alert can be repeated.
+  alert-cooldown-minutes: 5
+  # Filler blocks only count below this Y in the overworld (building on the surface is not mining).
+  filler-max-y: 60
+  alert-console: true
+  # Writes every alert to plugins/AntiXray/alerts.log.
+  log-to-file: true
+  filler-blocks:
+    - STONE
+    - DEEPSLATE
+    - TUFF
+    - GRANITE
+    - DIORITE
+    - ANDESITE
+    - CALCITE
+    - NETHERRACK
+    - BASALT
+    - SMOOTH_BASALT
+    - BLACKSTONE
+    - END_STONE
+    - DIRT
+    - GRAVEL
+    - SOUL_SAND
+    - SOUL_SOIL
+    - COBBLED_DEEPSLATE
+  # min-veins: hidden veins needed in the window; max-ratio: highest filler blocks per hidden vein that is
+  # still suspicious. Honest strip mining needs well over 100 blocks per diamond vein.
+  ores:
+    diamond:
+      name: Diamond
+      blocks: [DIAMOND_ORE, DEEPSLATE_DIAMOND_ORE]
+      min-veins: 3
+      max-ratio: 40
+    debris:
+      name: Ancient Debris
+      blocks: [ANCIENT_DEBRIS]
+      min-veins: 3
+      max-ratio: 60
+    emerald:
+      name: Emerald
+      blocks: [EMERALD_ORE, DEEPSLATE_EMERALD_ORE]
+      min-veins: 3
+      max-ratio: 40
+
+# Messages in MiniMessage format (on Spigot the colours are converted to legacy codes).
+messages:
+  prefix: '<dark_gray>[<aqua>AntiXray</aqua>]</dark_gray>'
+  no-permission: '{prefix} <red>You don''t have permission to use this command.</red>'
+  players-only: '{prefix} <red>Only players can use this.</red>'
+  reloaded: '{prefix} <green>Configuration reloaded.</green>'
+  unknown-subcommand: '{prefix} <red>Unknown subcommand. Use <yellow>/{label}</yellow> for help.</red>'
+  player-not-found: '{prefix} <red>Player <yellow>{player}</yellow> not found.</red>'
+  alerts-on: '{prefix} <green>X-ray alerts enabled.</green>'
+  alerts-off: '{prefix} <red>X-ray alerts disabled.</red>'
+  alert: '{prefix} <red>⚠ Possible x-ray:</red> <yellow><click:suggest_command:''/tp {player}''>{player}</click></yellow> <gray>found</gray> <white>{veins}</white> <gray>hidden {ore} veins with only</gray> <white>{blocks}</white> <gray>blocks mined in {minutes} min (</gray><white>{ratio}</white><gray>/vein) at {world} {x} {y} {z}</gray>'
+  help:
+    header: '{prefix} <white>AntiXray v{version}</white>'
+    lines:
+      - '<gray>/{label} status</gray> <dark_gray>- statistics</dark_gray>'
+      - '<gray>/{label} check <player></gray> <dark_gray>- mining analysis of a player</dark_gray>'
+      - '<gray>/{label} alerts</gray> <dark_gray>- toggle x-ray alerts</dark_gray>'
+      - '<gray>/{label} reload</gray> <dark_gray>- reload the configuration</dark_gray>'
+  status:
+    header: '{prefix} <white>Status v{version}</white>'
+    server: '<gray>Server version: <white>{server}</white></gray>'
+    worlds: '<gray>Protected worlds: <white>{worlds}</white></gray>'
+    chunks: '<gray>Chunks processed: <white>{processed}</white> (modified: <white>{modified}</white>)</gray>'
+    blocks: '<gray>Blocks hidden: <white>{blocks}</white></gray>'
+    entities: '<gray>Entities hidden now: <white>{entities}</white></gray>'
+    players: '<gray>Players tracked: <white>{players}</white></gray>'
+    detection-on: '<gray>X-ray detection: <green>on</green> (alerts sent: <white>{alerts}</white>)</gray>'
+    detection-off: '<gray>X-ray detection: <red>off</red></gray>'
+  check:
+    usage: '{prefix} <red>Use <yellow>/{label} check <player></yellow></red>'
+    header: '{prefix} <white>Mining of <yellow>{player}</yellow> in the last {minutes} min</white>'
+    empty: '<gray>No mining recorded.</gray>'
+    filler: '<gray>Filler blocks mined: <white>{blocks}</white></gray>'
+    line: '<gray>{ore}: <white>{veins}</white> veins, <white>{hidden}</white> hidden, <white>{ratio}</white> blocks/hidden vein</gray>'
+    line-suspect: '<red>{ore}: <white>{veins}</white> veins, <white>{hidden}</white> hidden, <white>{ratio}</white> blocks/hidden vein ⚠ suspicious (limit {max})</red>'

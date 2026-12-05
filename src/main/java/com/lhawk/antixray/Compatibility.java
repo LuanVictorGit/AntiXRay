@@ -18,7 +18,14 @@ public class Compatibility {
     private static final int POPULATED = 1;
     private static final int ORE = 2;
     private static final int OCCLUDING = 4;
+    private static final int FILLER = 8;
+    private static final int LONG_RANGE = 16;
     private static final int REPLACEMENT_SHIFT = 8;
+
+    /** Natural blocks an ore can be disguised as, so it blends with whatever surrounds it. */
+    private static final java.util.Set<String> FILLERS = new java.util.HashSet<String>(java.util.Arrays.asList(
+        "stone", "deepslate", "tuff", "granite", "diorite", "andesite", "calcite", "netherrack",
+        "basalt", "smooth_basalt", "blackstone", "end_stone", "dripstone_block"));
 
     private final AntiXray plugin;
     private final ClientVersion serverVersion;
@@ -112,6 +119,29 @@ public class Compatibility {
         return (getInfo(material) & OCCLUDING) != 0;
     }
 
+    public boolean hasExplicitReplacement(int stateId) {
+        return (getInfo(stateId) >>> REPLACEMENT_SHIFT) != 0;
+    }
+
+    /** True when a block with this name is hidden (block entity names such as mob_spawner are mapped to the block). */
+    public boolean isHiddenName(String name) {
+        String n = Config.normalize(name);
+        if (n.equals("mob_spawner")) n = "spawner";
+        return plugin.getConfiguration().getHiddenBlocks().contains(n);
+    }
+
+    public boolean isLongRange(int stateId) {
+        return (getInfo(stateId) & LONG_RANGE) != 0;
+    }
+
+    public boolean isLongRange(Material material) {
+        return (getInfo(material) & LONG_RANGE) != 0;
+    }
+
+    public boolean isFiller(int stateId) {
+        return (getInfo(stateId) & FILLER) != 0;
+    }
+
     private int getInfo(int stateId) {
         if (stateId <= 0) return 0;
         int[] table = this.info;
@@ -128,12 +158,18 @@ public class Compatibility {
         int value = POPULATED;
         try {
             StateType type = WrappedBlockState.getByGlobalId(serverVersion, stateId, false).getType();
-            if (isOreType(type)) {
+            if (type == null || type.isAir()) return value;
+            String name = Config.normalize(type.getName());
+            if (plugin.getConfiguration().getHiddenBlocks().contains(name)) {
                 value |= ORE;
-                Integer explicit = explicitReplacements.get(Config.normalize(type.getName()));
+                Integer explicit = explicitReplacements.get(name);
                 if (explicit != null) value |= (explicit + 1) << REPLACEMENT_SHIFT;
             }
-            if (isOccludingType(type)) value |= OCCLUDING;
+            Material material = Material.matchMaterial(name);
+            boolean occluding = material != null ? isOccludingMaterial(material) : type.isSolid() && type.isBlocking();
+            if (occluding) value |= OCCLUDING;
+            if (FILLERS.contains(name)) value |= FILLER;
+            if (plugin.getConfiguration().getLongRangeBlocks().contains(name)) value |= LONG_RANGE;
         } catch (Throwable ignored) {
         }
         return value;
@@ -156,51 +192,21 @@ public class Compatibility {
         String name = Config.normalize(material.name());
         int value = POPULATED;
         if (plugin.getConfiguration().getHiddenBlocks().contains(name)) value |= ORE;
-        Boolean byName = isOccludingName(name);
-        if (byName != null ? byName : material.isOccluding()) value |= OCCLUDING;
+        if (isOccludingMaterial(material)) value |= OCCLUDING;
+        if (FILLERS.contains(name)) value |= FILLER;
+        if (plugin.getConfiguration().getLongRangeBlocks().contains(name)) value |= LONG_RANGE;
         return value;
     }
 
-    private boolean isOreType(StateType type) {
-        if (type == null || type.isAir()) return false;
-        return plugin.getConfiguration().getHiddenBlocks().contains(Config.normalize(type.getName()));
-    }
-
-    private boolean isOccludingType(StateType type) {
-        if (type == null || type.isAir()) return false;
-        Boolean byName = isOccludingName(Config.normalize(type.getName()));
-        return byName != null ? byName : type.isSolid() || type.isBlocking();
-    }
-
-    private static Boolean isOccludingName(String name) {
-        if (name.contains("air") || name.equals("water") || name.equals("lava")
-            || name.contains("glass") || name.contains("leaves") || name.contains("slab")
-            || name.contains("stair") || name.contains("door") || name.contains("fence")
-            || name.contains("wall") || name.contains("torch") || name.contains("lantern")
-            || name.contains("chest") || name.contains("carpet") || name.contains("sculk_vein")
-            || name.contains("vine") || name.contains("lichen") || name.contains("rail")
-            || name.contains("ice") || name.contains("pane") || name.contains("bar")
-            || name.contains("chain") || name.contains("sign") || name.contains("gate")
-            || name.contains("sensor") || name.contains("piston") || name.contains("bell")
-            || name.contains("spawner") || name.contains("dripstone") || name.contains("amethyst")
-            || name.contains("shroom") || name.contains("mushroom") || name.contains("flower")
-            || name.contains("plant") || name.contains("sapling") || name.contains("candle")
-            || name.contains("pot") || name.contains("hopper") || name.contains("lever")
-            || name.contains("button") || name.contains("pressure_plate")) {
-            return Boolean.FALSE;
+    /**
+     * Uses the game's own "blocks vision" flag. Blocks with a block entity (chests, spawners...) and every
+     * transparent or partial block let light and sight through, so an ore next to them counts as exposed.
+     */
+    private static boolean isOccludingMaterial(Material material) {
+        try {
+            return material.isBlock() && material.isOccluding();
+        } catch (Throwable t) {
+            return material.isSolid();
         }
-
-        if (name.contains("ore") || name.contains("stone") || name.contains("deepslate")
-            || name.contains("dirt") || name.contains("gravel") || name.contains("sand")
-            || name.contains("terracotta") || name.contains("concrete") || name.contains("planks")
-            || name.contains("log") || name.contains("wood") || name.contains("basalt")
-            || name.contains("blackstone") || name.contains("netherrack") || name.contains("end_stone")
-            || name.contains("bedrock") || name.contains("obsidian") || name.contains("tuff")
-            || name.contains("granite") || name.contains("diorite") || name.contains("andesite")
-            || name.contains("clay") || name.contains("mud") || name.contains("prismarine")) {
-            return Boolean.TRUE;
-        }
-
-        return null;
     }
 }

@@ -2,11 +2,19 @@ package com.lhawk.antixray;
 
 import com.github.retrooper.packetevents.event.PacketListenerAbstract;
 import com.github.retrooper.packetevents.event.PacketListenerPriority;
+import com.github.retrooper.packetevents.PacketEvents;
+import com.github.retrooper.packetevents.event.PacketReceiveEvent;
 import com.github.retrooper.packetevents.event.PacketSendEvent;
+import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPickItemFromBlock;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
 import com.github.retrooper.packetevents.protocol.packettype.PacketTypeCommon;
 import com.github.retrooper.packetevents.protocol.player.User;
+import com.github.retrooper.packetevents.protocol.world.blockentity.BlockEntityType;
+import com.github.retrooper.packetevents.protocol.world.states.type.StateType;
 import com.github.retrooper.packetevents.util.Vector3i;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerBlockAction;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerBlockEntityData;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEffect;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerBlockChange;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerChunkData;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerChunkDataBulk;
@@ -14,12 +22,19 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerMu
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerMultiBlockChange.EncodedBlock;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUnloadChunk;
 import org.bukkit.Bukkit;
+import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 
 import java.util.logging.Level;
 
 public class PacketHandler extends PacketListenerAbstract {
+
+    private static final int SPAWNER_PARTICLES = 2004;
+    private static final int TRIAL_SPAWNER_SPAWN = 3011;
+    private static final int TRIAL_SPAWNER_DETECT_PLAYER = 3013;
+    private static final int TRIAL_SPAWNER_EJECT_ITEM = 3014;
+    private static final int TRIAL_SPAWNER_BECOME_OMINOUS = 3020;
 
     private final AntiXray plugin;
     private volatile boolean errorLogged;
@@ -29,11 +44,51 @@ public class PacketHandler extends PacketListenerAbstract {
         this.plugin = plugin;
     }
 
+    /**
+     * Since 1.21.4 "pick block" (middle click) is resolved by the server, which reads the real block: holding the
+     * ore in the inventory and middle-clicking disguised stone within reach (even through walls) would select it.
+     * The request is held, checked on the main/region thread and only passed on when it does not target a hidden
+     * block the player cannot see.
+     */
+    @Override
+    public void onPacketReceive(PacketReceiveEvent event) {
+        if (event.getPacketType() != PacketType.Play.Client.PICK_ITEM_FROM_BLOCK) return;
+        try {
+            Object platform = event.getPlayer();
+            if (!(platform instanceof Player)) return;
+            Player player = (Player) platform;
+            if (!plugin.getConfiguration().isWorldProtected(player.getWorld())) return;
+            WrapperPlayClientPickItemFromBlock wrapper = new WrapperPlayClientPickItemFromBlock(event);
+            Vector3i pos = wrapper.getBlockPos();
+            boolean includeData = wrapper.isIncludeData();
+            event.setCancelled(true);
+            Scheduling.run(plugin, player, () -> {
+                World world = player.getWorld();
+                if (!player.isOnline() || !world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return;
+                Material type = world.getBlockAt(pos.getX(), pos.getY(), pos.getZ()).getType();
+                if (plugin.getCompatibility().isOre(type)
+                    && !plugin.getBlockManager().isRevealed(player, pos.getX(), pos.getY(), pos.getZ())) {
+                    return;
+                }
+                PacketEvents.getAPI().getPlayerManager().receivePacketSilently(player,
+                    new WrapperPlayClientPickItemFromBlock(pos, includeData));
+            });
+        } catch (Throwable t) {
+            if (!errorLogged) {
+                errorLogged = true;
+                plugin.getLogger().log(Level.WARNING, "Could not check a pick block request", t);
+            }
+        }
+    }
+
     @Override
     public void onPacketSend(PacketSendEvent event) {
         PacketTypeCommon type = event.getPacketType();
         boolean chunk = type == PacketType.Play.Server.CHUNK_DATA || type == PacketType.Play.Server.MAP_CHUNK_BULK;
-        if (!chunk
+        boolean leak = type == PacketType.Play.Server.BLOCK_ENTITY_DATA
+            || type == PacketType.Play.Server.BLOCK_ACTION
+            || type == PacketType.Play.Server.EFFECT;
+        if (!chunk && !leak
             && type != PacketType.Play.Server.BLOCK_CHANGE
             && type != PacketType.Play.Server.MULTI_BLOCK_CHANGE
             && type != PacketType.Play.Server.UNLOAD_CHUNK) {
@@ -52,6 +107,13 @@ public class PacketHandler extends PacketListenerAbstract {
 
             World world = player.getWorld();
             if (!plugin.getConfiguration().isWorldProtected(world)) return;
+
+            if (leak) {
+                if (plugin.getConfiguration().isHideBlockEntities() && leaksHiddenBlock(player, event, type)) {
+                    event.setCancelled(true);
+                }
+                return;
+            }
 
             if (type == PacketType.Play.Server.CHUNK_DATA) {
                 if (plugin.getChunkManager().processChunk(player, new WrapperPlayServerChunkData(event))) {
@@ -104,6 +166,54 @@ public class PacketHandler extends PacketListenerAbstract {
         return player;
     }
 
+    /**
+     * Packets that point at a hidden block even though the block itself was disguised: block entity data
+     * (spawner mob, chest), block actions (chest lid, spawner spawn delay) and spawner particle effects.
+     * They are dropped until the player can actually see that block.
+     */
+    private boolean leaksHiddenBlock(Player player, PacketSendEvent event, PacketTypeCommon type) {
+        Compatibility compat = plugin.getCompatibility();
+        Vector3i pos;
+        String name;
+        if (type == PacketType.Play.Server.BLOCK_ENTITY_DATA) {
+            WrapperPlayServerBlockEntityData wrapper = new WrapperPlayServerBlockEntityData(event);
+            pos = wrapper.getPosition();
+            name = blockEntityName(wrapper);
+        } else if (type == PacketType.Play.Server.BLOCK_ACTION) {
+            WrapperPlayServerBlockAction wrapper = new WrapperPlayServerBlockAction(event);
+            pos = wrapper.getBlockPosition();
+            StateType state = wrapper.getStateType();
+            name = state != null ? state.getName() : null;
+        } else {
+            WrapperPlayServerEffect wrapper = new WrapperPlayServerEffect(event);
+            int effect = wrapper.getType();
+            if (effect == SPAWNER_PARTICLES) {
+                name = "spawner";
+            } else if (effect == TRIAL_SPAWNER_DETECT_PLAYER || effect == TRIAL_SPAWNER_SPAWN
+                || effect == TRIAL_SPAWNER_EJECT_ITEM || effect == TRIAL_SPAWNER_BECOME_OMINOUS) {
+                name = "trial_spawner";
+            } else {
+                return false;
+            }
+            pos = wrapper.getPosition();
+        }
+        if (pos == null || name == null || !compat.isHiddenName(name)) return false;
+        return !plugin.getBlockManager().isRevealed(player, pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    private static String blockEntityName(WrapperPlayServerBlockEntityData wrapper) {
+        try {
+            BlockEntityType type = wrapper.getBlockEntityType();
+            if (type != null) return type.getName().getKey();
+        } catch (Throwable ignored) {
+        }
+        try {
+            return wrapper.getAsTileType().name();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private boolean shouldHide(Player player, int blockId, int x, int y, int z) {
         if (!plugin.getCompatibility().isOre(blockId)) {
             plugin.getBlockManager().unmarkRevealed(player.getUniqueId(), x, y, z);
@@ -114,7 +224,7 @@ public class PacketHandler extends PacketListenerAbstract {
 
     private int hide(Player player, World world, int blockId, int x, int y, int z) {
         if (plugin.getConfiguration().getProximityDistance() > 0) {
-            plugin.getBlockManager().addHiddenOre(player, x, y, z);
+            plugin.getBlockManager().addHiddenOre(player, x, y, z, plugin.getCompatibility().isLongRange(blockId));
         }
         return plugin.getCompatibility().getReplacementId(blockId, y, world.getEnvironment());
     }

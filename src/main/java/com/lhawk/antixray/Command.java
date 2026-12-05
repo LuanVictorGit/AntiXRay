@@ -1,11 +1,13 @@
 package com.lhawk.antixray;
 
 import com.github.retrooper.packetevents.PacketEvents;
-import org.bukkit.ChatColor;
+import org.bukkit.Bukkit;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
+import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -15,8 +17,7 @@ import java.util.Locale;
 
 public class Command implements CommandExecutor, TabCompleter {
 
-    private static final String PREFIX = ChatColor.DARK_GRAY + "[" + ChatColor.AQUA + "AntiXray" + ChatColor.DARK_GRAY + "] " + ChatColor.GRAY;
-    private static final List<String> SUBCOMMANDS = Arrays.asList("reload", "status");
+    private static final List<String> SUBCOMMANDS = Arrays.asList("reload", "status", "check", "alerts");
 
     private final AntiXray plugin;
 
@@ -24,24 +25,62 @@ public class Command implements CommandExecutor, TabCompleter {
         this.plugin = plugin;
     }
 
+    private String msg(String key, String... pairs) {
+        Config config = plugin.getConfiguration();
+        String[] all = new String[pairs.length + 2];
+        all[0] = "prefix";
+        all[1] = config.message("prefix");
+        System.arraycopy(pairs, 0, all, 2, pairs.length);
+        return Text.format(config.message(key), all);
+    }
+
     @Override
     public boolean onCommand(CommandSender sender, org.bukkit.command.Command cmd, String label, String[] args) {
-        if (!sender.hasPermission("antixray.admin")) {
-            sender.sendMessage(PREFIX + ChatColor.RED + "You don't have permission to use this command.");
+        String sub = args.length == 0 ? "" : args[0].toLowerCase(Locale.ROOT);
+        boolean admin = sender.hasPermission("antixray.admin");
+        boolean notify = sender.hasPermission(MiningMonitor.NOTIFY_PERMISSION);
+
+        if (sub.equals("alerts") && (admin || notify)) {
+            if (!(sender instanceof Player)) {
+                Text.send(sender, msg("players-only"));
+                return true;
+            }
+            boolean on = plugin.getMiningMonitor().toggleAlerts(((Player) sender).getUniqueId());
+            Text.send(sender, msg(on ? "alerts-on" : "alerts-off"));
             return true;
         }
 
-        if (args.length == 0) {
-            sender.sendMessage(PREFIX + "AntiXray " + ChatColor.WHITE + "v" + plugin.getDescription().getVersion());
-            sender.sendMessage(ChatColor.GRAY + "/" + label + " reload " + ChatColor.DARK_GRAY + "- reload the configuration");
-            sender.sendMessage(ChatColor.GRAY + "/" + label + " status " + ChatColor.DARK_GRAY + "- show statistics");
+        if (sub.equals("check") && (admin || notify)) {
+            if (args.length < 2) {
+                Text.send(sender, msg("check.usage", "label", label));
+                return true;
+            }
+            OfflinePlayer target = findPlayer(args[1]);
+            if (target == null) {
+                Text.send(sender, msg("player-not-found", "player", args[1]));
+                return true;
+            }
+            plugin.getMiningMonitor().sendReport(sender, target.getUniqueId(),
+                target.getName() != null ? target.getName() : args[1]);
             return true;
         }
 
-        String sub = args[0].toLowerCase(Locale.ROOT);
+        if (!admin) {
+            Text.send(sender, msg("no-permission"));
+            return true;
+        }
+
+        if (sub.isEmpty()) {
+            Text.send(sender, msg("help.header", "version", plugin.getDescription().getVersion()));
+            for (String line : plugin.getConfiguration().messageList("help.lines")) {
+                Text.send(sender, Text.format(line, "label", label));
+            }
+            return true;
+        }
+
         if (sub.equals("reload")) {
             plugin.getConfiguration().reload();
-            sender.sendMessage(PREFIX + ChatColor.GREEN + "Configuration reloaded.");
+            Text.send(sender, msg("reloaded"));
             return true;
         }
 
@@ -50,12 +89,22 @@ public class Command implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        sender.sendMessage(PREFIX + ChatColor.RED + "Unknown subcommand. Use /" + label + " for help.");
+        Text.send(sender, msg("unknown-subcommand", "label", label));
         return true;
     }
 
+    @SuppressWarnings("deprecation")
+    private static OfflinePlayer findPlayer(String name) {
+        Player online = Bukkit.getPlayerExact(name);
+        if (online != null) return online;
+        for (OfflinePlayer offline : Bukkit.getOfflinePlayers()) {
+            if (offline.getName() != null && offline.getName().equalsIgnoreCase(name)) return offline;
+        }
+        return null;
+    }
+
     private void sendStatus(CommandSender sender) {
-        String version = "unknown";
+        String version = "?";
         try {
             version = PacketEvents.getAPI().getServerManager().getVersion().getReleaseName();
         } catch (Throwable ignored) {
@@ -68,24 +117,37 @@ public class Command implements CommandExecutor, TabCompleter {
 
         ChunkManager chunks = plugin.getChunkManager();
         EntityHider entityHider = plugin.getEntityHider();
-        sender.sendMessage(PREFIX + "Status " + ChatColor.WHITE + "v" + plugin.getDescription().getVersion());
-        sender.sendMessage(ChatColor.GRAY + "Server version: " + ChatColor.WHITE + version);
-        sender.sendMessage(ChatColor.GRAY + "Protected worlds: " + ChatColor.WHITE + (worlds.isEmpty() ? "none" : String.join(", ", worlds)));
-        sender.sendMessage(ChatColor.GRAY + "Chunks processed: " + ChatColor.WHITE + chunks.getChunksProcessed()
-            + ChatColor.GRAY + " (modified: " + ChatColor.WHITE + chunks.getChunksModified() + ChatColor.GRAY + ")");
-        sender.sendMessage(ChatColor.GRAY + "Blocks hidden: " + ChatColor.WHITE + chunks.getBlocksHidden());
-        sender.sendMessage(ChatColor.GRAY + "Entities hidden now: " + ChatColor.WHITE
-            + (entityHider != null ? String.valueOf(entityHider.getHiddenCount()) : "disabled (requires Paper or Folia 1.21+)"));
-        sender.sendMessage(ChatColor.GRAY + "Players tracked: " + ChatColor.WHITE + plugin.getBlockManager().getCachedPlayerCount());
+        Config.Detection d = plugin.getConfiguration().getDetection();
+        Text.send(sender, msg("status.header", "version", plugin.getDescription().getVersion()));
+        Text.send(sender, msg("status.server", "server", version));
+        Text.send(sender, msg("status.worlds", "worlds", worlds.isEmpty() ? "-" : String.join(", ", worlds)));
+        Text.send(sender, msg("status.chunks", "processed", String.valueOf(chunks.getChunksProcessed()),
+            "modified", String.valueOf(chunks.getChunksModified())));
+        Text.send(sender, msg("status.blocks", "blocks", String.valueOf(chunks.getBlocksHidden())));
+        Text.send(sender, msg("status.entities", "entities",
+            entityHider != null ? String.valueOf(entityHider.getHiddenCount()) : "-"));
+        Text.send(sender, msg("status.players", "players", String.valueOf(plugin.getBlockManager().getCachedPlayerCount())));
+        Text.send(sender, msg(d.enabled ? "status.detection-on" : "status.detection-off",
+            "alerts", String.valueOf(plugin.getMiningMonitor().getAlertsSent())));
     }
 
     @Override
     public List<String> onTabComplete(CommandSender sender, org.bukkit.command.Command cmd, String alias, String[] args) {
-        if (args.length != 1 || !sender.hasPermission("antixray.admin")) return Collections.emptyList();
+        boolean admin = sender.hasPermission("antixray.admin");
+        boolean notify = sender.hasPermission(MiningMonitor.NOTIFY_PERMISSION);
+        if (!admin && !notify) return Collections.emptyList();
         List<String> result = new ArrayList<String>();
-        String prefix = args[0].toLowerCase(Locale.ROOT);
-        for (String sub : SUBCOMMANDS) {
-            if (sub.startsWith(prefix)) result.add(sub);
+        if (args.length == 1) {
+            String prefix = args[0].toLowerCase(Locale.ROOT);
+            for (String sub : SUBCOMMANDS) {
+                if (!admin && !sub.equals("check") && !sub.equals("alerts")) continue;
+                if (sub.startsWith(prefix)) result.add(sub);
+            }
+        } else if (args.length == 2 && args[0].equalsIgnoreCase("check")) {
+            String prefix = args[1].toLowerCase(Locale.ROOT);
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                if (player.getName().toLowerCase(Locale.ROOT).startsWith(prefix)) result.add(player.getName());
+            }
         }
         return result;
     }

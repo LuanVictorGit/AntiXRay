@@ -2,16 +2,24 @@ name: AntiXray
 version: ${project.version}
 main: com.lhawk.antixray.AntiXray
 author: lHawk_
-description: Hides ores, structures and entities that players cannot see.
+description: Hides ores, structures and entities that players cannot see, and alerts staff about x-ray mining.
 depend: [packetevents]
 api-version: 1.13
 folia-supported: true
 commands:
   antixray:
     description: AntiXray main command
-    usage: /antixray [reload|status]
-    permission: antixray.admin
+    usage: /antixray [reload|status|check <player>|alerts]
+    aliases: [axr]
 permissions:
   antixray.admin:
-    description: Allows the /antixray commands
+    description: Allows every /antixray command
     default: op
+    children:
+      antixray.notify: true
+  antixray.notify:
+    description: Receives x-ray alerts and can use /antixray check and /antixray alerts
+    default: op
+  antixray.exempt:
+    description: Never triggers x-ray alerts
+    default: false

@@ -6,6 +6,8 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerBl
 import org.bukkit.Location;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockState;
+import org.bukkit.block.TileState;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -17,11 +19,9 @@ import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
-import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
-import org.bukkit.event.player.PlayerTeleportEvent;
 
 import java.util.HashSet;
 import java.util.List;
@@ -64,10 +64,30 @@ public class BlockManager implements Listener {
         return data;
     }
 
+    /**
+     * Data of the player for the world they are in now. Chunks of a new world can arrive before the world change
+     * event, so the data is reset here, when the world differs, instead of in that event.
+     */
+    private PlayerData dataFor(Player player) {
+        PlayerData data = getData(player.getUniqueId());
+        UUID world = player.getWorld().getUID();
+        if (!world.equals(data.worldId)) {
+            synchronized (data) {
+                if (!world.equals(data.worldId)) {
+                    data.chunks.clear();
+                    data.worldId = world;
+                    data.version.incrementAndGet();
+                }
+            }
+        }
+        return data;
+    }
+
     public boolean isRevealed(Player player, int x, int y, int z) {
         if (player == null) return false;
         PlayerData data = players.get(player.getUniqueId());
         if (data == null) return false;
+        if (data.worldId != null && !data.worldId.equals(player.getWorld().getUID())) return false;
         ChunkOres chunk = data.chunks.get(ChunkManager.chunkKey(x >> 4, z >> 4));
         return chunk != null && chunk.revealed.contains(pack(x, y, z));
     }
@@ -88,24 +108,26 @@ public class BlockManager implements Listener {
         }
     }
 
-    public void setHiddenOres(Player player, int chunkX, int chunkZ, List<Long> positions) {
+    public void setHiddenOres(Player player, int chunkX, int chunkZ, List<Long> positions, List<Long> far) {
         long key = ChunkManager.chunkKey(chunkX, chunkZ);
         if (positions == null || positions.isEmpty()) {
-            forgetChunk(player, chunkX, chunkZ);
+            dataFor(player).chunks.remove(key);
             return;
         }
-        PlayerData data = getData(player.getUniqueId());
+        PlayerData data = dataFor(player);
         ChunkOres chunk = new ChunkOres();
         chunk.hidden.addAll(positions);
+        if (far != null) chunk.far.addAll(far);
         data.chunks.put(key, chunk);
         data.version.incrementAndGet();
     }
 
-    public void addHiddenOre(Player player, int x, int y, int z) {
-        PlayerData data = getData(player.getUniqueId());
+    public void addHiddenOre(Player player, int x, int y, int z, boolean far) {
+        PlayerData data = dataFor(player);
         long key = ChunkManager.chunkKey(x >> 4, z >> 4);
         long pos = pack(x, y, z);
         ChunkOres chunk = data.chunks.computeIfAbsent(key, k -> new ChunkOres());
+        if (far) chunk.far.add(pos);
         if (chunk.hidden.add(pos)) {
             data.version.incrementAndGet();
         }
@@ -139,7 +161,9 @@ public class BlockManager implements Listener {
     }
 
     private void revealToViewers(Block block, Sight sight) {
-        int distance = plugin.getConfiguration().getProximityDistance();
+        Config config = plugin.getConfiguration();
+        boolean far = plugin.getCompatibility().isLongRange(block.getType());
+        int distance = far ? config.getLongRangeDistance() : config.getProximityDistance();
         double range = distance + HIDE_MARGIN;
         Location loc = block.getLocation();
         for (Entity entity : block.getWorld().getNearbyEntities(loc, range, range, range)) {
@@ -151,7 +175,7 @@ public class BlockManager implements Listener {
                 revealToPlayer(player, block);
                 continue;
             }
-            addHiddenOre(player, block.getX(), block.getY(), block.getZ());
+            addHiddenOre(player, block.getX(), block.getY(), block.getZ(), far);
             Location eye = player.getEyeLocation();
             if (distanceSq <= distance * distance
                 && sight.visibility(eye.getX(), eye.getY(), eye.getZ(), block.getX(), block.getY(), block.getZ()) == Sight.VISIBLE) {
@@ -162,6 +186,7 @@ public class BlockManager implements Listener {
 
     private void updateVisibility(Player player, Location loc, PlayerData data) {
         int distance = plugin.getConfiguration().getProximityDistance();
+        int farDistance = plugin.getConfiguration().getLongRangeDistance();
         World world = loc.getWorld();
         if (distance <= 0 || world == null) return;
 
@@ -172,9 +197,9 @@ public class BlockManager implements Listener {
         int px = loc.getBlockX();
         int py = loc.getBlockY();
         int pz = loc.getBlockZ();
-        int range = distance + HIDE_MARGIN;
+        int range = farDistance;
         int showSq = distance * distance;
-        int hideSq = range * range;
+        int farSq = farDistance * farDistance;
 
         for (int cx = (px - range) >> 4; cx <= (px + range) >> 4; cx++) {
             for (int cz = (pz - range) >> 4; cz <= (pz + range) >> 4; cz++) {
@@ -190,26 +215,23 @@ public class BlockManager implements Listener {
                     int dx = x - px;
                     int dy = y - py;
                     int dz = z - pz;
-                    boolean shown = chunk.revealed.contains(pos);
-                    if (dx * dx + dy * dy + dz * dz > (shown ? hideSq : showSq)) {
-                        continue;
-                    }
+                    // Already shown: the player has seen it, re-checking the line of sight every step only costs CPU.
+                    if (chunk.revealed.contains(pos)) continue;
+                    int distSq = dx * dx + dy * dy + dz * dz;
+                    if (distSq > showSq && (distSq > farSq || !chunk.far.contains(pos))) continue;
 
                     Block block = world.getBlockAt(x, y, z);
                     if (!plugin.getCompatibility().isOre(block.getType())) {
                         chunk.hidden.remove(pos);
-                        chunk.revealed.remove(pos);
+                        chunk.far.remove(pos);
                         continue;
                     }
                     int visibility = sight.visibility(eyeX, eyeY, eyeZ, x, y, z);
                     if (visibility == Sight.VISIBLE) {
                         revealToPlayer(player, block);
-                    } else if (shown) {
-                        hideFromPlayer(player, block);
-                    }
-                    if (visibility == Sight.ENCLOSED) {
+                    } else if (visibility == Sight.ENCLOSED) {
                         chunk.hidden.remove(pos);
-                        chunk.revealed.remove(pos);
+                        chunk.far.remove(pos);
                     }
                 }
                 if (chunk.hidden.isEmpty()) {
@@ -221,6 +243,7 @@ public class BlockManager implements Listener {
 
     private void revealToPlayer(Player player, Block block) {
         if (isRevealed(player, block.getX(), block.getY(), block.getZ())) return;
+        dataFor(player);
         markRevealed(player.getUniqueId(), block.getX(), block.getY(), block.getZ());
         sendBlockUpdate(player, block);
     }
@@ -231,13 +254,24 @@ public class BlockManager implements Listener {
     }
 
     private void sendBlockUpdate(Player player, Block block) {
+        boolean sent = false;
         try {
             player.sendBlockChange(block.getLocation(), block.getBlockData());
-            return;
+            sent = true;
         } catch (Throwable ignored) {
         }
+        if (!sent) {
+            try {
+                player.sendBlockChange(block.getLocation(), block.getType(), block.getData());
+            } catch (Throwable ignored) {
+            }
+        }
+        // The chunk packet had the block entity removed (chests, spawners): send its data now that it is visible.
         try {
-            player.sendBlockChange(block.getLocation(), block.getType(), block.getData());
+            BlockState state = block.getState();
+            if (state instanceof TileState) {
+                player.sendBlockUpdate(block.getLocation(), (TileState) state);
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -262,12 +296,27 @@ public class BlockManager implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPlayerMove(PlayerMoveEvent event) {
-        PlayerData data = players.get(event.getPlayer().getUniqueId());
-        if (data == null || data.chunks.isEmpty() || event.getTo() == null) return;
+        if (event.getTo() == null) return;
+        check(event.getPlayer(), event.getTo(), false);
+    }
+
+    /**
+     * Runs every few ticks for each player, so blocks are revealed as soon as they come into sight even when
+     * the player stands still (after joining, teleporting or receiving new chunks), not only when they walk.
+     */
+    void tick(Player player) {
+        PlayerData data = players.get(player.getUniqueId());
+        if (data == null || data.chunks.isEmpty()) return;
+        // Covers teleports (/home, /warp...) and new chunks: check() returns at once when nothing changed.
+        check(player, player.getLocation(), true);
+    }
+
+    private void check(Player player, Location to, boolean force) {
+        PlayerData data = players.get(player.getUniqueId());
+        if (data == null || data.chunks.isEmpty()) return;
 
         long now = System.currentTimeMillis();
-        if (now - data.lastProximityCheck < CHECK_INTERVAL_MS) return;
-        Location to = event.getTo();
+        if (!force && now - data.lastProximityCheck < CHECK_INTERVAL_MS) return;
         int version = data.version.get();
         if (version == data.lastCheckVersion && to.getWorld() == data.lastCheckWorld
             && Math.abs(to.getX() - data.lastCheckX) < 0.3 && Math.abs(to.getY() - data.lastCheckY) < 0.3
@@ -282,11 +331,11 @@ public class BlockManager implements Listener {
         data.lastCheckZ = to.getZ();
 
         try {
-            updateVisibility(event.getPlayer(), to, data);
+            updateVisibility(player, to, data);
         } catch (Throwable t) {
             if (!errorLogged) {
                 errorLogged = true;
-                plugin.getLogger().log(Level.WARNING, "Could not update hidden blocks for " + event.getPlayer().getName(), t);
+                plugin.getLogger().log(Level.WARNING, "Could not update hidden blocks for " + player.getName(), t);
             }
         }
     }
@@ -371,30 +420,18 @@ public class BlockManager implements Listener {
         clearPlayerCache(event.getPlayer().getUniqueId());
     }
 
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onPlayerTeleport(PlayerTeleportEvent event) {
-        if (event.getFrom().getWorld() != null && event.getTo() != null && event.getTo().getWorld() != null) {
-            if (!event.getFrom().getWorld().equals(event.getTo().getWorld())) {
-                clearPlayerCache(event.getPlayer().getUniqueId());
-            }
-        }
-    }
-
-    @EventHandler
-    public void onWorldChange(PlayerChangedWorldEvent event) {
-        clearPlayerCache(event.getPlayer().getUniqueId());
-    }
-
     private static class ChunkOres {
         final Set<Long> hidden = ConcurrentHashMap.newKeySet();
+        final Set<Long> far = ConcurrentHashMap.newKeySet();
         final Set<Long> revealed = ConcurrentHashMap.newKeySet();
     }
 
     private static class PlayerData {
         final ConcurrentMap<Long, ChunkOres> chunks = new ConcurrentHashMap<Long, ChunkOres>();
         final AtomicInteger version = new AtomicInteger();
+        volatile UUID worldId;
         volatile long lastProximityCheck;
-        int lastCheckVersion = -1;
+        volatile int lastCheckVersion = -1;
         World lastCheckWorld;
         double lastCheckX, lastCheckY, lastCheckZ;
     }

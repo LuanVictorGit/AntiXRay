@@ -25,6 +25,11 @@
 <li><strong>Comprehensive Masking:</strong> Hides ores, raw metal blocks, refined mineral blocks, mob spawners, trial chambers, vaults, chests, rails, cobwebs, and silverfish infested blocks.</li>
 <li><strong>Instant Interactive Reveal:</strong> Mining, explosions, and piston movements automatically re-evaluate line of sight and reveal exposed blocks immediately.</li>
 <li><strong>Full Folia Support:</strong> Region-aware scheduling and concurrent chunk boundaries prevent server tick lag and cross-region deadlocks.</li>
+<li><strong>X-Ray Detection & Staff Alerts:</strong> Watches how players mine. Veins reached only through the player's own tunnel, with far too few blocks dug per vein, alert the staff in chat, console and alerts.log. Catches texture packs, x-ray hacks and seed based ore finders.</li>
+<li><strong>Anti Storage-ESP:</strong> Hidden chests, spawners and vaults are stripped from the chunk's block entity list, and chest lid, spawner data and spawner particle packets are dropped until the block is in sight.</li>
+<li><strong>Probe-Proof:</strong> Block updates triggered by dig/interaction probes (AntiAntiXray style) are disguised, and server-side pick block cannot select a hidden ore through walls.</li>
+<li><strong>Smart Disguise:</strong> Each ore takes the look of the natural block next to it (tuff, granite, deepslate, netherrack...), so nothing stands out.</li>
+<li><strong>Long-Range Structures:</strong> Chests, spawners and rails appear in line of sight from up to 48 blocks; ores from 16. Line of sight is re-checked every 5 ticks, even when standing still.</li>
 </ul>
 
 <hr>
@@ -69,6 +74,8 @@ proximity-distance: 16</code></pre>
 <li><code>/antixray</code> - Displays plugin information and command help.</li>
 <li><code>/antixray status</code> - Displays real-time statistics on processed chunks, hidden blocks, active entity occlusions, and cached players.</li>
 <li><code>/antixray reload</code> - Reloads configuration and refreshes block state lookup tables.</li>
+<li><code>/antixray check &lt;player&gt;</code> - Mining analysis of a player (permission <code>antixray.notify</code>).</li>
+<li><code>/antixray alerts</code> - Toggles x-ray alerts (permission <code>antixray.notify</code>).</li>
 </ul>
 
 <p>All administrative commands require the <code>antixray.admin</code> permission (default: OP).</p>

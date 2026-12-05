@@ -9,7 +9,7 @@ AntiXray rewrites chunk and block packets on network threads before they are tra
 ## 1. Project Overview & Current Status
 
 - **Plugin Name:** AntiXray
-- **Current Version:** `1.0.9`
+- **Current Version:** `1.1.2`
 - **Author:** `lHawk_`
 - **Contact Discord:** https://minebuilders.com.br/discord
 - **Status:** Production-Ready (Verified on Minecraft 26.3, Paper & Folia)
@@ -80,6 +80,12 @@ src/main/java/com/lhawk/antixray/
 3. **Instant Interactive Reveal:** Automatically re-evaluates and reveals neighboring blocks upon block break, placement, piston movements, or explosions.
 4. **Adaptive Entity Occlusion:** Automatically masks players, mobs, and minecarts hidden behind solid walls using a motion-cached 3D DDA raycaster.
 5. **High-Concurrency O(1) Memory Model:** Replaces legacy array copies with concurrent key sets per chunk, eliminating data races between Netty packet threads and main/region threads.
+6. **Block Entity Stripping (anti Storage-ESP):** Hidden chests, spawners and vaults are removed from the chunk packet's block entity list, and the packets that point at them (block entity data, chest lid / spawner block actions, spawner particles) are dropped until the player can see them.
+7. **Anti "AntiAntiXray" / pick-block probes:** Block updates the server sends after dig or interaction probes are disguised too, and server-side pick block (1.21.4+) cannot select a hidden ore through a wall.
+8. **Smart Disguise:** Each ore is disguised as the natural block next to it (tuff, granite, deepslate, netherrack...), so no lone stone block gives it away.
+9. **X-Ray Detection:** Tracks how players mine; veins reached only through the player's own tunnel ("hidden veins") with too few filler blocks per vein trigger a staff alert (`antixray.notify`), console line and `alerts.log`. Catches texture packs, x-ray hacks and seed based ore finders.
+10. **Long-Range Structures:** Chests, spawners, rails... are shown in line of sight from up to `long-range-distance` (48) blocks, ores from `proximity-distance` (16).
+11. **Always in sync:** Line of sight is re-checked every 5 ticks (teleports, standing still), player data is kept per world, and chunks are re-sent to online players when the plugin is enabled or reloaded.
 
 ---
 
@@ -89,7 +95,10 @@ src/main/java/com/lhawk/antixray/
 | :--- | :--- | :--- | :--- |
 | `/antixray` | `antixray.admin` | `op` | Displays plugin version and command help. |
 | `/antixray status` | `antixray.admin` | `op` | Shows processed chunks, hidden blocks, hidden entities, and active tracked players. |
-| `/antixray reload` | `antixray.admin` | `op` | Reloads `config.yml` and updates block compatibility tables. |
+| `/antixray reload` | `antixray.admin` | `op` | Reloads `config.yml`, updates block tables and re-sends chunks to online players. |
+| `/antixray check <player>` | `antixray.notify` | `op` | Mining analysis of a player in the detection window (veins, hidden veins, blocks per vein). |
+| `/antixray alerts` | `antixray.notify` | `op` | Toggles x-ray alerts for yourself. |
+| - | `antixray.exempt` | `false` | Never triggers x-ray alerts. |
 
 ---
 
@@ -187,7 +196,18 @@ proximity-distance: 16
 
 ## 11. Version History
 
-- **v1.0.9** (Current)
+- **v1.1.2** (Current)
+  - Line of sight re-checked every 5 ticks, so blocks in plain sight appear after teleports even when standing still.
+  - Player data kept per world (chunks of the new world can arrive before the world change event).
+  - Chunks re-sent to online players on enable/reload.
+  - Long-range reveal for chests, spawners and rails (`long-range-distance`, `long-range-blocks`).
+- **v1.1.0**
+  - Block entity stripping and leak packet filtering (block entity data, block action, spawner effects).
+  - Server-side pick block protection.
+  - Smart disguise with the surrounding natural block; palette skip for sections without hidden blocks.
+  - X-ray detection with staff alerts, `/antixray check`, `/antixray alerts`, `alerts.log`.
+  - Configurable MiniMessage messages, `*` wildcards in `hidden-blocks`, occlusion from the game's own block data.
+- **v1.0.9**
   - Upgraded build toolchain to Java 21 LTS release target for full Spigot 26.3 compatibility.
   - Replaced $O(n^2)$ array reallocation in `BlockManager` with thread-safe $O(1)$ chunk concurrent sets.
   - Eliminated data races and coarse monitor locks in `BlockManager` across Netty and server threads.

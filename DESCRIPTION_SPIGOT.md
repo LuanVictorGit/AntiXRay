@@ -19,6 +19,11 @@ Exposed ores in caves are validated using real line of sight raycasting. If soli
 [B]Comprehensive Masking:[/B] Hides ores, raw metal blocks, refined mineral blocks, mob spawners, trial chambers, vaults, chests, rails, cobwebs, and silverfish infested blocks.
 [B]Instant Interactive Reveal:[/B] Mining, explosions, and piston movements automatically re-evaluate line of sight and reveal exposed blocks immediately.
 [B]Full Folia Support:[/B] Region-aware scheduling and concurrent chunk boundaries prevent server tick lag and cross-region deadlocks.
+[B]X-Ray Detection & Staff Alerts:[/B] Watches how players mine. Veins reached only through the player's own tunnel, with far too few blocks dug per vein, alert the staff in chat, console and alerts.log. Catches texture packs, x-ray hacks and seed based ore finders.
+[B]Anti Storage-ESP:[/B] Hidden chests, spawners and vaults are stripped from the chunk's block entity list, and chest lid, spawner data and spawner particle packets are dropped until the block is in sight.
+[B]Probe-Proof:[/B] Block updates triggered by dig/interaction probes (AntiAntiXray style) are disguised, and server-side pick block cannot select a hidden ore through walls.
+[B]Smart Disguise:[/B] Each ore takes the look of the natural block next to it (tuff, granite, deepslate, netherrack...), so nothing stands out.
+[B]Long-Range Structures:[/B] Chests, spawners and rails appear in line of sight from up to 48 blocks; ores from 16. Line of sight is re-checked every 5 ticks, even when standing still.
 
 [SIZE=5][B]Hidden Blocks by Default[/B][/SIZE]
 [B]Ores:[/B] Coal, Iron, Copper, Gold, Redstone, Lapis, Diamond, Emerald, Deepslate variants, Nether Gold, Nether Quartz, and Ancient Debris.
@@ -31,8 +36,10 @@ Exposed ores in caves are validated using real line of sight raycasting. If soli
 [SIZE=5][B]Commands & Permissions[/B][/SIZE]
 [B]/antixray[/B] - Displays plugin information and version.
 [B]/antixray status[/B] - Displays real-time statistics on processed chunks, hidden blocks, and occlusions.
-[B]/antixray reload[/B] - Reloads config.yml and refreshes state tables.
-All commands require permission: [B]antixray.admin[/B] (default: OP)
+[B]/antixray reload[/B] - Reloads config.yml, refreshes state tables and re-sends chunks to online players.
+[B]/antixray check <player>[/B] - Mining analysis of a player (antixray.notify).
+[B]/antixray alerts[/B] - Toggles x-ray alerts for yourself (antixray.notify).
+Permissions: [B]antixray.admin[/B] (all commands, default OP), [B]antixray.notify[/B] (alerts, check; default OP), [B]antixray.exempt[/B] (never alerted).
 
 [SIZE=5][B]Configuration (config.yml)[/B][/SIZE]
 [CODE]

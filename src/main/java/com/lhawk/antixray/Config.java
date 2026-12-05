@@ -1,16 +1,21 @@
 package com.lhawk.antixray;
 
+import org.bukkit.Material;
 import org.bukkit.World;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 public class Config {
 
@@ -20,6 +25,11 @@ public class Config {
     private volatile Set<String> hiddenBlocks = Collections.emptySet();
     private volatile Map<String, String> hiddenReplacements = Collections.emptyMap();
     private volatile int proximityDistance;
+    private volatile int longRangeDistance;
+    private volatile Set<String> longRangeBlocks = Collections.emptySet();
+    private volatile boolean hideBlockEntities;
+    private volatile boolean smartReplacement;
+    private volatile Detection detection = new Detection();
 
     public Config(AntiXray plugin) {
         this.plugin = plugin;
@@ -42,16 +52,21 @@ public class Config {
         Map<String, String> newReplacements = new HashMap<String, String>();
         for (String entry : c.getStringList("hidden-blocks")) {
             int separator = entry.indexOf('=');
-            String block = normalize(separator >= 0 ? entry.substring(0, separator) : entry);
-            newHiddenBlocks.add(block);
-            if (separator >= 0) {
-                newReplacements.put(block, normalize(entry.substring(separator + 1)));
+            String replacement = separator >= 0 ? normalize(entry.substring(separator + 1)) : null;
+            for (String block : expand(separator >= 0 ? entry.substring(0, separator) : entry)) {
+                newHiddenBlocks.add(block);
+                if (replacement != null) newReplacements.put(block, replacement);
             }
         }
         this.hiddenBlocks = Collections.unmodifiableSet(newHiddenBlocks);
         this.hiddenReplacements = Collections.unmodifiableMap(newReplacements);
 
         this.proximityDistance = Math.max(0, Math.min(64, c.getInt("proximity-distance", 16)));
+        this.longRangeDistance = Math.max(0, Math.min(96, c.getInt("long-range-distance", 48)));
+        this.longRangeBlocks = blockSet(c.getStringList("long-range-blocks"));
+        this.hideBlockEntities = c.getBoolean("hide-block-entities", true);
+        this.smartReplacement = c.getBoolean("smart-replacement", true);
+        this.detection = loadDetection(c.getConfigurationSection("detection"));
     }
 
     public void reload() {
@@ -59,6 +74,69 @@ public class Config {
         if (plugin.getCompatibility() != null) {
             plugin.getCompatibility().reload();
         }
+        if (plugin.getMiningMonitor() != null) {
+            plugin.getMiningMonitor().reload();
+        }
+        if (plugin.getChunkResender() != null) {
+            plugin.getChunkResender().resendAroundPlayers();
+        }
+    }
+
+    /** Expands "*_SHULKER_BOX" style entries to every matching block name. */
+    static List<String> expand(String raw) {
+        String name = normalize(raw);
+        if (name.indexOf('*') < 0) return Collections.singletonList(name);
+        Pattern pattern = Pattern.compile(Pattern.quote(name).replace("*", "\\E.*\\Q"));
+        List<String> result = new ArrayList<String>();
+        for (Material material : Material.values()) {
+            String candidate = material.name().toLowerCase(Locale.ROOT);
+            if (candidate.startsWith("legacy_")) continue;
+            try {
+                if (!material.isBlock()) continue;
+            } catch (Throwable ignored) {
+            }
+            if (pattern.matcher(candidate).matches()) result.add(candidate);
+        }
+        return result;
+    }
+
+    private static Set<String> blockSet(List<String> names) {
+        Set<String> set = new HashSet<String>();
+        for (String name : names) {
+            set.addAll(expand(name));
+        }
+        return Collections.unmodifiableSet(set);
+    }
+
+    private Detection loadDetection(ConfigurationSection s) {
+        Detection d = new Detection();
+        if (s == null) return d;
+        d.enabled = s.getBoolean("enabled", true);
+        d.windowMillis = Math.max(1, s.getInt("window-minutes", 20)) * 60_000L;
+        d.veinRadius = Math.max(1, Math.min(8, s.getInt("vein-radius", 4)));
+        d.cooldownMillis = Math.max(0, s.getInt("alert-cooldown-minutes", 5)) * 60_000L;
+        d.fillerMaxY = s.getInt("filler-max-y", 60);
+        d.fillerBlocks = blockSet(s.getStringList("filler-blocks"));
+        d.logToFile = s.getBoolean("log-to-file", true);
+        d.alertConsole = s.getBoolean("alert-console", true);
+
+        List<OreGroup> groups = new ArrayList<OreGroup>();
+        ConfigurationSection ores = s.getConfigurationSection("ores");
+        if (ores != null) {
+            for (String key : ores.getKeys(false)) {
+                ConfigurationSection o = ores.getConfigurationSection(key);
+                if (o == null) continue;
+                OreGroup g = new OreGroup();
+                g.id = key;
+                g.name = o.getString("name", key);
+                g.blocks = blockSet(o.getStringList("blocks"));
+                g.minVeins = Math.max(1, o.getInt("min-veins", 3));
+                g.maxRatio = Math.max(1.0, o.getDouble("max-ratio", 40.0));
+                if (!g.blocks.isEmpty()) groups.add(g);
+            }
+        }
+        d.groups = Collections.unmodifiableList(groups);
+        return d;
     }
 
     static String normalize(String blockName) {
@@ -93,8 +171,44 @@ public class Config {
         return key == null || key.equalsIgnoreCase(world.getName()) ? world.getName() : world.getName() + " (" + key + ")";
     }
 
+    public String message(String key) {
+        String value = plugin.getConfig().getString("messages." + key);
+        return value != null ? value : "";
+    }
+
+    public List<String> messageList(String key) {
+        return plugin.getConfig().getStringList("messages." + key);
+    }
+
     public Set<String> getWorlds() { return worlds; }
     public Set<String> getHiddenBlocks() { return hiddenBlocks; }
     public Map<String, String> getHiddenReplacements() { return hiddenReplacements; }
     public int getProximityDistance() { return proximityDistance; }
+    public int getLongRangeDistance() { return proximityDistance > 0 ? Math.max(proximityDistance, longRangeDistance) : 0; }
+    public Set<String> getLongRangeBlocks() { return longRangeBlocks; }
+    /** Largest distance at which any hidden block can be revealed. */
+    public int getMaxRevealDistance() { return getLongRangeDistance(); }
+    public boolean isHideBlockEntities() { return hideBlockEntities; }
+    public boolean isSmartReplacement() { return smartReplacement; }
+    public Detection getDetection() { return detection; }
+
+    static final class Detection {
+        boolean enabled;
+        long windowMillis = 20 * 60_000L;
+        int veinRadius = 4;
+        long cooldownMillis = 5 * 60_000L;
+        int fillerMaxY = 60;
+        boolean logToFile = true;
+        boolean alertConsole = true;
+        Set<String> fillerBlocks = Collections.emptySet();
+        List<OreGroup> groups = Collections.emptyList();
+    }
+
+    static final class OreGroup {
+        String id;
+        String name;
+        Set<String> blocks = Collections.emptySet();
+        int minVeins;
+        double maxRatio;
+    }
 }

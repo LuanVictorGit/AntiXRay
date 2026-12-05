@@ -17,6 +17,8 @@ public class AntiXray extends JavaPlugin {
     private ChunkManager chunkManager;
     private PacketHandler packetHandler;
     private EntityHider entityHider;
+    private MiningMonitor miningMonitor;
+    private ChunkResender chunkResender;
     private PacketEventsAPI<?> registeredApi;
 
     @Override
@@ -26,10 +28,12 @@ public class AntiXray extends JavaPlugin {
         this.blockManager = new BlockManager(this);
         this.chunkManager = new ChunkManager(this);
         this.packetHandler = new PacketHandler(this);
+        this.miningMonitor = new MiningMonitor(this);
         ensurePacketListener();
 
         getServer().getPluginManager().registerEvents(blockManager, this);
         getServer().getPluginManager().registerEvents(chunkManager, this);
+        getServer().getPluginManager().registerEvents(miningMonitor, this);
 
         try {
             entityHider = EntityHider.create(this);
@@ -52,6 +56,21 @@ public class AntiXray extends JavaPlugin {
         for (World world : getServer().getWorlds()) {
             if (config.isWorldProtected(world)) protectedWorlds.add(Config.describeWorld(world));
         }
+        // Re-check what each player can see every 5 ticks, even when they stand still.
+        Scheduling.repeat(this, () -> {
+            for (org.bukkit.entity.Player player : getServer().getOnlinePlayers()) {
+                if (Scheduling.isFolia()) {
+                    Scheduling.run(this, player, () -> blockManager.tick(player));
+                } else {
+                    blockManager.tick(player);
+                }
+            }
+        }, 5L);
+
+        // Players online during a (re)load got their chunks before: send them again with the blocks hidden.
+        chunkResender = new ChunkResender(this);
+        chunkResender.resendAroundPlayers();
+
         if (protectedWorlds.isEmpty()) {
             getLogger().warning("None of the loaded worlds is listed in config.yml, nothing will be hidden.");
         } else {
@@ -102,6 +121,14 @@ public class AntiXray extends JavaPlugin {
 
     public ChunkManager getChunkManager() {
         return chunkManager;
+    }
+
+    public ChunkResender getChunkResender() {
+        return chunkResender;
+    }
+
+    public MiningMonitor getMiningMonitor() {
+        return miningMonitor;
     }
 
     public EntityHider getEntityHider() {
