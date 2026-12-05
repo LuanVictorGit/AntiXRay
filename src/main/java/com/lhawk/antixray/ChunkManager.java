@@ -283,7 +283,7 @@ public class ChunkManager implements Listener {
             cache = Collections.synchronizedMap(new LinkedHashMap<Long, ChunkBorders>(512, 0.75f, true) {
                 @Override
                 protected boolean removeEldestEntry(Map.Entry<Long, ChunkBorders> eldest) {
-                    return size() > MAX_CACHED_CHUNKS;
+                    return size() > cacheLimit;
                 }
             });
             Map<Long, ChunkBorders> existing = borderCache.putIfAbsent(world.getUID(), cache);
@@ -322,6 +322,30 @@ public class ChunkManager implements Listener {
      * is not cached. Callers fall back to the default replacement (which is what the chunk used when no entry is
      * stored) or, on the main thread, to {@link Disguise}.
      */
+    /**
+     * Chunks kept per world: at least MAX_CACHED_CHUNKS, and room for every online player's view (a view distance
+     * of 8 is 289 chunks), so the chunks players have loaded are never dropped. Updated from the main thread.
+     */
+    private volatile int cacheLimit = MAX_CACHED_CHUNKS;
+
+    void updateCacheLimit(int onlinePlayers, int viewDistance) {
+        int side = 2 * Math.max(2, viewDistance) + 3;
+        cacheLimit = Math.max(MAX_CACHED_CHUNKS, onlinePlayers * side * side);
+    }
+
+    /**
+     * The ore shuffler changed blocks of a chunk clients already have (its updates are not sent): a new ore shows
+     * the rock that was there, so remember that as its disguise for later block updates.
+     */
+    public void rememberShown(World world, int x, int y, int z, int shownStateId) {
+        Map<Long, ChunkBorders> cache = borderCache.get(world.getUID());
+        if (cache == null) return;
+        ChunkBorders borders = cache.get(chunkKey(x >> 4, z >> 4));
+        if (borders == null) return;
+        int s = (y >> 4) - (getMinHeight(world) >> 4);
+        borders.override((s << 12) | ((y & 15) << 8) | ((z & 15) << 4) | (x & 15), shownStateId);
+    }
+
     public int cachedDisguise(World world, int blockId, int x, int y, int z) {
         Map<Long, ChunkBorders> cache = borderCache.get(world.getUID());
         if (cache == null) return -1;
@@ -337,13 +361,32 @@ public class ChunkManager implements Listener {
         private int[] disguisePos = new int[0];
         private int[] disguiseId = new int[0];
 
+        /** Blocks changed after the chunk was sent, without the client being told (ore shuffler). */
+        private volatile java.util.concurrent.ConcurrentHashMap<Integer, Integer> overrides;
+
         void setDisguises(int[] pos, int[] id) {
             this.disguisePos = pos;
             this.disguiseId = id;
         }
 
+        void override(int key, int id) {
+            java.util.concurrent.ConcurrentHashMap<Integer, Integer> map = overrides;
+            if (map == null) {
+                synchronized (this) {
+                    if (overrides == null) overrides = new java.util.concurrent.ConcurrentHashMap<Integer, Integer>();
+                    map = overrides;
+                }
+            }
+            map.put(key, id);
+        }
+
         /** Positions are added in scan order (section, y, z, x), so they are sorted. */
         int disguise(int key) {
+            java.util.concurrent.ConcurrentHashMap<Integer, Integer> map = overrides;
+            if (map != null) {
+                Integer o = map.get(key);
+                if (o != null) return o;
+            }
             int i = java.util.Arrays.binarySearch(disguisePos, key);
             return i >= 0 ? disguiseId[i] : -1;
         }

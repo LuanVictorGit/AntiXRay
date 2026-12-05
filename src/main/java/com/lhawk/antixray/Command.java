@@ -133,7 +133,8 @@ public class Command implements CommandExecutor, TabCompleter {
         OreShuffler shuffler = plugin.getOreShuffler();
         if (shuffler != null && plugin.getConfiguration().getShuffle().enabled) {
             Text.send(sender, msg("status.shuffle", "chunks", String.valueOf(shuffler.getChunksDone()),
-                "veins", String.valueOf(shuffler.getVeinsMoved()), "exposed", String.valueOf(shuffler.getExposedMoved()), "queued", String.valueOf(shuffler.getQueued()),
+                "veins", String.valueOf(shuffler.getVeinsMoved()), "exposed", String.valueOf(shuffler.getExposedMoved()),
+                "unplaced", String.valueOf(shuffler.getUnplacedVeins()), "queued", String.valueOf(shuffler.getQueued()),
                 "main", String.format(Locale.ROOT, "%.2f", shuffler.getMainMillisPerSecond())));
         }
         LootSeeder loot = plugin.getLootSeeder();

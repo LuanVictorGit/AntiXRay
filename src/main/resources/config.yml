@@ -225,7 +225,7 @@ messages:
     entities: '<gray>Entities hidden now: <white>{entities}</white></gray>'
     players: '<gray>Players tracked: <white>{players}</white></gray>'
     cost: '<gray>Cost: <white>{chunk}</white> ms per chunk (network threads) · line of sight <white>{sight}</white> ms per second (main thread)</gray>'
-    shuffle: '<gray>Ore shuffle: <white>{chunks}</white> chunks done, <white>{veins}</white> veins moved (<white>{exposed}</white> exposed), <white>{queued}</white> queued · <white>{main}</white> ms/s main thread</gray>'
+    shuffle: '<gray>Ore shuffle: <white>{chunks}</white> chunks done, <white>{veins}</white> veins moved (<white>{exposed}</white> exposed, <white>{unplaced}</white> without a spot), <white>{queued}</white> queued · <white>{main}</white> ms/s main thread</gray>'
     loot: '<gray>Loot seeds randomised: <white>{count}</white></gray>'
     seed-hash: '<gray>Seed hash hidden from clients: {state}</gray>'
     'on': '<green>yes</green>'

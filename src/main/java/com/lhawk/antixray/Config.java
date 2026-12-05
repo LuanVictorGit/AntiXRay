@@ -86,6 +86,7 @@ public class Config {
             plugin.getMiningMonitor().reload();
         }
         if (plugin.getOreShuffler() != null) {
+            plugin.getOreShuffler().invalidateView();
             plugin.getOreShuffler().queueLoaded();
         }
         if (plugin.getChunkResender() != null) {
@@ -164,8 +165,15 @@ public class Config {
         sh.fillers = Collections.unmodifiableSet(OreShuffler.materials(s.getStringList("rock")));
         List<String> natural = s.getStringList("natural");
         if (natural.isEmpty()) {
-            natural = java.util.Arrays.asList("BEDROCK", "GRAVEL", "DIRT", "CLAY", "CALCITE", "SMOOTH_BASALT",
-                "DRIPSTONE_BLOCK", "MAGMA_BLOCK", "SOUL_SAND", "SOUL_SOIL", "*_ORE", "ANCIENT_DEBRIS");
+            // Full natural blocks a vein may touch and still count as untouched by players (caves, lush caves,
+            // deep dark, geodes, deserts, badlands, mountains, the nether).
+            natural = java.util.Arrays.asList("BEDROCK", "GRAVEL", "DIRT", "COARSE_DIRT", "ROOTED_DIRT", "MUD", "CLAY",
+                "CALCITE", "SMOOTH_BASALT", "DRIPSTONE_BLOCK", "MAGMA_BLOCK", "OBSIDIAN", "MOSS_BLOCK", "SCULK",
+                "SCULK_CATALYST", "AMETHYST_BLOCK", "BUDDING_AMETHYST", "SAND", "RED_SAND", "SANDSTONE", "RED_SANDSTONE",
+                "TERRACOTTA", "*_TERRACOTTA", "GRASS_BLOCK", "PODZOL", "MYCELIUM", "SNOW_BLOCK", "ICE", "PACKED_ICE",
+                "BLUE_ICE", "INFESTED_*", "BONE_BLOCK", "SOUL_SAND", "SOUL_SOIL", "NETHER_WART_BLOCK",
+                "WARPED_WART_BLOCK", "CRIMSON_NYLIUM", "WARPED_NYLIUM", "SHROOMLIGHT", "GLOWSTONE", "*_ORE",
+                "ANCIENT_DEBRIS");
         }
         sh.natural = Collections.unmodifiableSet(OreShuffler.materials(natural));
         return sh;

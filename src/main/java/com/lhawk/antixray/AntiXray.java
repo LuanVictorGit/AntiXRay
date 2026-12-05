@@ -65,6 +65,7 @@ public class AntiXray extends JavaPlugin {
         }
         // Re-check what each player can see every 5 ticks, even when they stand still.
         Scheduling.repeat(this, () -> {
+            chunkManager.updateCacheLimit(getServer().getOnlinePlayers().size(), getServer().getViewDistance());
             for (org.bukkit.entity.Player player : getServer().getOnlinePlayers()) {
                 if (Scheduling.isFolia()) {
                     Scheduling.run(this, player, () -> blockManager.tick(player));

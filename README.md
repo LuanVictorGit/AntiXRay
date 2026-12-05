@@ -9,7 +9,7 @@ AntiXray rewrites chunk and block packets on network threads before they are tra
 ## 1. Project Overview & Current Status
 
 - **Plugin Name:** AntiXray
-- **Current Version:** `1.3.2`
+- **Current Version:** `1.3.5`
 - **Author:** `lHawk_`
 - **Contact Discord:** https://minebuilders.com.br/discord
 - **Status:** Production-Ready (Verified on Minecraft 26.3, Paper & Folia)
@@ -202,7 +202,15 @@ proximity-distance: 16
 
 ## 11. Version History
 
-- **v1.3.2** (Current)
+- **v1.3.5** (Current)
+  - Veins touching moss, sculk, mud, amethyst, sand, terracotta, ice... (lush caves, deep dark, geodes, badlands) are no longer mistaken for builds; see-through cave blocks (sculk veins, glow lichen, dripstone, plants, amethyst buds) count as openings. New chunk marker (`ores_shuffled_2`): every chunk gets one more pass. Real server, two old regions: diamonds at seed-predicted spots 5.9% / 7.6% before, 1.4% / 1.1% after (the rest: cave veins players may have seen, and chance).
+- **v1.3.4**
+  - The "nothing visible changes" rule only applies when a player is within view distance of the chunk (only a client that already had it could compare); otherwise any destination is used, so fewer veins are left without a spot.
+- **v1.3.3**
+  - A vein moved in a chunk clients already have updates the disguise cache, so a probe on its new place answers the rock the client sees (bot test: 21/25 probes leaked with 1.3.2, 0 with 1.3.3).
+  - Disguise cache grows with the players online (no eviction of loaded chunks); the view's hidden block list is rebuilt on `/antixray reload`.
+  - `/antixray status` shows veins left without a spot.
+- **v1.3.2**
   - Probe hardening: a block update for a hidden ore is answered in the same packet with the exact block the chunk packet showed (ChunkManager keeps, per chunk, the disguises that differ from the default), so probes see neither a different block nor a delay. Bot test: stone and hidden-ore probes answered in the same order and instant, ore shown as the chunk's granite.
   - Ore shuffler leaves no trace in chunk diffs: the old place gets exactly the block clients were shown there, and a move is only taken if every block within 2 still shows the same thing (simulated with the same disguise rule). Bot test: 162 rock changes visible when chunks are re-sent with 1.3.1, 0 with 1.3.2.
   - Shuffler updates are muted only for the exact block state it set, for 2 s (a block broken there meanwhile is sent normally).

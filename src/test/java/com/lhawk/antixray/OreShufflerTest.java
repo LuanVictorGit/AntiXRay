@@ -220,4 +220,28 @@ class OreShufflerTest {
         }
         assertTrue(moved > 50, "veins moved: " + moved);
     }
+
+    @Test
+    void veinsTouchingCaveBlocksAreMovedToo() {
+        Config.Shuffle s = settings();
+        s.natural = EnumSet.of(Material.BEDROCK, Material.MOSS_BLOCK, Material.SCULK);
+        Material[] grid = rock(Material.DEEPSLATE);
+        grid[OreShuffler.index(6, 10, 6)] = Material.DEEPSLATE_DIAMOND_ORE;
+        grid[OreShuffler.index(6, 9, 6)] = Material.SCULK;          // deep dark floor under it: still enclosed
+        grid[OreShuffler.index(9, 12, 9)] = Material.DEEPSLATE_DIAMOND_ORE;
+        grid[OreShuffler.index(9, 13, 9)] = Material.MOSS_BLOCK;     // lush cave
+        List<OreShuffler.Move> moves = OreShuffler.plan(grid, H, -64, new SplittableRandom(13), s);
+        assertEquals(2, moves.size());
+        assertEquals(Material.DEEPSLATE, grid[OreShuffler.index(6, 10, 6)]);
+        assertEquals(Material.DEEPSLATE, grid[OreShuffler.index(9, 12, 9)]);
+    }
+
+    @Test
+    void oreBehindSculkVeinCountsAsExposed() {
+        Material[] grid = rock(Material.DEEPSLATE);
+        grid[OreShuffler.index(6, 10, 6)] = Material.DEEPSLATE_DIAMOND_ORE;
+        grid[OreShuffler.index(6, 11, 6)] = Material.SCULK_VEIN;     // see-through: the ore is visible
+        assertTrue(OreShuffler.plan(grid, H, -64, new SplittableRandom(3), settings(), false, true, false).isEmpty());
+        assertEquals(1, OreShuffler.plan(grid, H, -64, new SplittableRandom(3), settings(), false, false, true).size());
+    }
 }
