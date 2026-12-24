@@ -35,6 +35,7 @@ public class Config {
     private volatile boolean debug;
     private volatile Detection detection = new Detection();
     private volatile Shuffle shuffle = new Shuffle();
+    private volatile Structures structures = new Structures();
 
     public Config(AntiXray plugin) {
         this.plugin = plugin;
@@ -81,6 +82,38 @@ public class Config {
         this.debug = c.getBoolean("debug", false);
         this.detection = loadDetection(c.getConfigurationSection("detection"));
         this.shuffle = loadShuffle(c.getConfigurationSection("ore-shuffle"));
+        // Configs written by older versions have no "structures" section: the one inside the jar applies then.
+        ConfigurationSection section = c.isSet("structures") || c.getDefaults() == null
+            ? c.getConfigurationSection("structures") : c.getDefaults().getConfigurationSection("structures");
+        this.structures = loadStructures(section);
+    }
+
+    private static Structures loadStructures(ConfigurationSection s) {
+        Structures result = new Structures();
+        if (s == null) return result;
+        result.enabled = s.getBoolean("enabled", true);
+        ConfigurationSection rules = s.getConfigurationSection("rules");
+        if (rules != null) {
+            for (String key : rules.getKeys(false)) {
+                ConfigurationSection r = rules.getConfigurationSection(key);
+                if (r == null) continue;
+                StructureRule rule = loadRule(r);
+                List<String> names = r.getStringList("match");
+                if (names.isEmpty()) names = Collections.singletonList(key);
+                for (String name : names) result.rules.put(normalize(name), rule);
+            }
+        }
+        ConfigurationSection dungeon = s.getConfigurationSection("dungeon");
+        if (dungeon != null && dungeon.getBoolean("enabled", true)) {
+            result.dungeon = loadRule(dungeon);
+            result.dungeonRadius = Math.max(3, Math.min(8, dungeon.getInt("radius", 5)));
+        }
+        return result;
+    }
+
+    private static StructureRule loadRule(ConfigurationSection s) {
+        return new StructureRule(blockSet(s.getStringList("blocks")), Math.max(8, Math.min(96, s.getInt("distance", 16))),
+            s.getBoolean("water", false), s.getBoolean("fill-air", false), s.getBoolean("underground-only", true));
     }
 
     public void reload() {
@@ -95,8 +128,12 @@ public class Config {
             plugin.getOreShuffler().invalidateView();
             plugin.getOreShuffler().queueLoaded();
         }
-        if (plugin.getChunkResender() != null) {
-            plugin.getChunkResender().resendAroundPlayers();
+        ChunkResender resender = plugin.getChunkResender();
+        if (plugin.getTerrain() != null && !Scheduling.isFolia()) {
+            // One resend, after the chunks are read again with the new rules.
+            plugin.getTerrain().indexLoaded(resender == null ? null : resender::resendAroundPlayers);
+        } else if (resender != null) {
+            resender.resendAroundPlayers();
         }
     }
 
@@ -254,6 +291,41 @@ public class Config {
     public boolean isDebug() { return debug; }
     public Detection getDetection() { return detection; }
     public Shuffle getShuffle() { return shuffle; }
+    Structures getStructures() { return structures; }
+
+    /** Which blocks of a kind of structure are covered until a player comes near. */
+    static final class StructureRule {
+        final Set<String> blocks;
+        final int distance;
+        /** Cover with water instead of rock (structures at the bottom of the sea). */
+        final boolean water;
+        /** Also fill the underground air of the structure, so its corridors and rooms have no shape. */
+        final boolean fillAir;
+        /** Leave alone what is not well below the ground (structures that can be seen from the surface). */
+        final boolean undergroundOnly;
+        /** Per block state id: whether it is one of {@link #blocks}. */
+        final Map<Integer, Boolean> cache = new ConcurrentHashMap<Integer, Boolean>();
+
+        StructureRule(Set<String> blocks, int distance, boolean water, boolean fillAir, boolean undergroundOnly) {
+            this.blocks = blocks;
+            this.distance = distance;
+            this.water = water;
+            this.fillAir = fillAir;
+            this.undergroundOnly = undergroundOnly;
+        }
+    }
+
+    static final class Structures {
+        boolean enabled;
+        final Map<String, StructureRule> rules = new HashMap<String, StructureRule>();
+        /** Monster rooms are not structures for the game; they are found by their spawner. Null = off. */
+        StructureRule dungeon;
+        int dungeonRadius = 5;
+
+        StructureRule ruleFor(String structureKey) {
+            return rules.get(normalize(structureKey));
+        }
+    }
 
     static final class Detection {
         boolean enabled;

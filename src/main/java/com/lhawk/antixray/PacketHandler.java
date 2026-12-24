@@ -23,6 +23,7 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerRe
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerMultiBlockChange;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerMultiBlockChange.EncodedBlock;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUnloadChunk;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerUpdateLight;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.World;
@@ -97,7 +98,8 @@ public class PacketHandler extends PacketListenerAbstract {
         if (!chunk && !leak
             && type != PacketType.Play.Server.BLOCK_CHANGE
             && type != PacketType.Play.Server.MULTI_BLOCK_CHANGE
-            && type != PacketType.Play.Server.UNLOAD_CHUNK) {
+            && type != PacketType.Play.Server.UNLOAD_CHUNK
+            && type != PacketType.Play.Server.UPDATE_LIGHT) {
             return;
         }
 
@@ -108,14 +110,26 @@ public class PacketHandler extends PacketListenerAbstract {
             if (type == PacketType.Play.Server.UNLOAD_CHUNK) {
                 WrapperPlayServerUnloadChunk wrapper = new WrapperPlayServerUnloadChunk(event);
                 plugin.getBlockManager().forgetChunk(player, wrapper.getChunkX(), wrapper.getChunkZ());
+                plugin.getMask().forget(player, wrapper.getChunkX(), wrapper.getChunkZ());
                 return;
             }
 
             World world = player.getWorld();
             if (!plugin.getConfiguration().isWorldProtected(world)) return;
 
+            if (type == PacketType.Play.Server.UPDATE_LIGHT) {
+                if (!plugin.getMask().hasMasked(player)) return;
+                WrapperPlayServerUpdateLight wrapper = new WrapperPlayServerUpdateLight(event);
+                int top = plugin.getMask().maskedTop(player, wrapper.getX(), wrapper.getZ());
+                if (top != Mask.NONE && Mask.blankLight(wrapper.getLightData(), top, world.getMinHeight() >> 4)) {
+                    event.markForReEncode(true);
+                }
+                return;
+            }
+
             if (leak) {
-                if (plugin.getConfiguration().isHideBlockEntities() && leaksHiddenBlock(player, event, type)) {
+                if (pointsIntoMask(player, event, type)
+                    || (plugin.getConfiguration().isHideBlockEntities() && leaksHiddenBlock(player, event, type))) {
                     event.setCancelled(true);
                 }
                 return;
@@ -254,6 +268,19 @@ public class PacketHandler extends PacketListenerAbstract {
         return !plugin.getBlockManager().isRevealed(player, pos.getX(), pos.getY(), pos.getZ());
     }
 
+    /** Block entity data, block actions and spawner particles that point into the freecam mask. */
+    private boolean pointsIntoMask(Player player, PacketSendEvent event, PacketTypeCommon type) {
+        Vector3i pos;
+        if (type == PacketType.Play.Server.BLOCK_ENTITY_DATA) {
+            pos = new WrapperPlayServerBlockEntityData(event).getPosition();
+        } else if (type == PacketType.Play.Server.BLOCK_ACTION) {
+            pos = new WrapperPlayServerBlockAction(event).getBlockPosition();
+        } else {
+            pos = new WrapperPlayServerEffect(event).getPosition();
+        }
+        return pos != null && plugin.getMask().isMasked(player, pos.getX(), pos.getY(), pos.getZ());
+    }
+
     private static String blockEntityName(WrapperPlayServerBlockEntityData wrapper) {
         try {
             BlockEntityType type = wrapper.getBlockEntityType();
@@ -279,6 +306,8 @@ public class PacketHandler extends PacketListenerAbstract {
      *    packet, so a probe sees neither a different block nor a delay.
      */
     private int blockUpdate(Player player, World world, int blockId, int x, int y, int z) {
+        // Nothing that changes under the freecam mask is sent; the whole chunk is sent when the player gets there.
+        if (plugin.getMask().isMasked(player, x, y, z)) return DROP;
         Compatibility compat = plugin.getCompatibility();
         OreShuffler shuffler = plugin.getOreShuffler();
         boolean ore = compat.isOre(blockId);

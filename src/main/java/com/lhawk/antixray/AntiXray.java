@@ -21,6 +21,9 @@ public class AntiXray extends JavaPlugin {
     private ChunkResender chunkResender;
     private OreShuffler oreShuffler;
     private PacketEventsAPI<?> registeredApi;
+    private Freecam freecam;
+    private Mask mask;
+    private TerrainIndex terrain;
 
     @Override
     public void onEnable() {
@@ -30,6 +33,9 @@ public class AntiXray extends JavaPlugin {
         this.chunkManager = new ChunkManager(this);
         this.packetHandler = new PacketHandler(this);
         this.miningMonitor = new MiningMonitor(this);
+        this.freecam = new Freecam(this);
+        this.terrain = new TerrainIndex(this);
+        this.mask = new Mask(this);
         ensurePacketListener();
 
         getServer().getPluginManager().registerEvents(blockManager, this);
@@ -79,7 +85,22 @@ public class AntiXray extends JavaPlugin {
 
         // Players online during a (re)load got their chunks before: send them again with the blocks hidden.
         chunkResender = new ChunkResender(this);
-        chunkResender.resendAroundPlayers();
+
+        // Structure hiding and the freecam mask work from the main thread only, so they stay off on Folia.
+        if (!Scheduling.isFolia()) {
+            getServer().getPluginManager().registerEvents(terrain, this);
+            getServer().getPluginManager().registerEvents(mask, this);
+            freecam.restore();
+            mask.trackOnline();
+            // Only after the loaded chunks are read: sent before, they would go out uncovered.
+            terrain.indexLoaded(chunkResender::resendAroundPlayers);
+            // Runs before the tick sends chunks. The budget is high enough to read everything loaded since the last
+            // tick even with many players exploring: a chunk sent before it is read goes out uncovered.
+            Scheduling.repeat(this, () -> terrain.drain(20_000_000L), 1L);
+            Scheduling.repeat(this, mask::tick, 2L);
+        } else {
+            chunkResender.resendAroundPlayers();
+        }
 
         if (protectedWorlds.isEmpty()) {
             getLogger().warning("None of the loaded worlds is listed in config.yml, nothing will be hidden.");
@@ -108,6 +129,9 @@ public class AntiXray extends JavaPlugin {
         }
         if (entityHider != null) {
             entityHider.shutdown();
+        }
+        if (mask != null) {
+            mask.shutdown();
         }
         synchronized (this) {
             if (registeredApi != null) {
@@ -205,6 +229,19 @@ public class AntiXray extends JavaPlugin {
 
     public MiningMonitor getMiningMonitor() {
         return miningMonitor;
+    }
+
+    /** Settings of the anti-freecam mask, for other plugins and scripts. */
+    public Freecam getFreecam() {
+        return freecam;
+    }
+
+    Mask getMask() {
+        return mask;
+    }
+
+    TerrainIndex getTerrain() {
+        return terrain;
     }
 
     public EntityHider getEntityHider() {

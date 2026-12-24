@@ -146,6 +146,11 @@ public class Command implements CommandExecutor, TabCompleter {
         if (loot != null && plugin.getConfiguration().isRandomizeLootSeeds()) {
             Text.send(sender, msg("status.loot", "count", String.valueOf(loot.getReseeded())));
         }
+        Freecam freecam = plugin.getFreecam();
+        Text.send(sender, msg("status.structures", "chunks", String.valueOf(plugin.getMask().coveredChunks()),
+            "index", String.format(Locale.ROOT, "%.0f", plugin.getTerrain().structureMillis())));
+        Text.send(sender, msg(freecam.isEnabled() ? "status.freecam-on" : "status.freecam-off",
+            "masked", String.valueOf(freecam.getMaskedChunks()), "revealed", String.valueOf(freecam.getRevealedChunks())));
         Text.send(sender, msg("status.seed-hash", "state",
             plugin.getConfiguration().message(plugin.getConfiguration().isHideSeedHash() ? "status.on" : "status.off")));
         Text.send(sender, msg(d.enabled ? "status.detection-on" : "status.detection-off",

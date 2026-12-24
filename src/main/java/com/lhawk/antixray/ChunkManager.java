@@ -57,9 +57,30 @@ public class ChunkManager implements Listener {
             Column column = wrapper.getColumn();
             if (column == null) return false;
             BaseChunk[] sections = column.getChunks();
-            Column stripped = stripBlockEntities(player.getWorld(), column, sections);
-            boolean modified = processColumn(player, column.getX(), column.getZ(), sections);
+            World world = player.getWorld();
+            // An error in the hiding of structures or the freecam mask must never stop the ores being disguised.
+            int maskTop = Mask.NONE;
+            try {
+                maskTop = plugin.getMask().maskTop(player, world, column.getX(), column.getZ());
+            } catch (Throwable t) {
+                plugin.getMask().fail(t);
+            }
+            Column stripped = stripBlockEntities(world, column, sections, maskTop);
+            boolean modified = processColumn(player, column.getX(), column.getZ(), sections, maskTop);
+            // Last: everything above has to read the real blocks.
+            try {
+                if (plugin.getMask().cover(player, world, column.getX(), column.getZ(), sections, maskTop)) modified = true;
+                if (maskTop != Mask.NONE) {
+                    Mask.blankLight(wrapper.getLightData(), maskTop, getMinHeight(world) >> 4);
+                    modified = true;
+                }
+            } catch (Throwable t) {
+                plugin.getMask().fail(t);
+                modified = true;
+            }
             if (stripped != null) {
+                // The new column holds a copy of the section list: covered sections were swapped after it was made.
+                System.arraycopy(sections, 0, stripped.getChunks(), 0, sections.length);
                 wrapper.setColumn(stripped);
                 return true;
             }
@@ -77,7 +98,7 @@ public class ChunkManager implements Listener {
 
         boolean modified = false;
         for (int i = 0; i < columns.length; i++) {
-            if (processColumn(player, xs[i], zs[i], columns[i])) modified = true;
+            if (processColumn(player, xs[i], zs[i], columns[i], Mask.NONE)) modified = true;
         }
         return modified;
     }
@@ -87,8 +108,9 @@ public class ChunkManager implements Listener {
      * Hacked clients read that list directly, so the hidden ones are removed from it. Returns a copy of the column
      * without them, or null when nothing has to be removed. Must run before the blocks are replaced.
      */
-    private Column stripBlockEntities(World world, Column column, BaseChunk[] sections) {
-        if (!plugin.getConfiguration().isHideBlockEntities() || column.hasBiomeData()) return null;
+    private Column stripBlockEntities(World world, Column column, BaseChunk[] sections, int maskTop) {
+        boolean hidden = plugin.getConfiguration().isHideBlockEntities();
+        if ((!hidden && maskTop == Mask.NONE) || column.hasBiomeData()) return null;
         TileEntity[] tiles = column.getTileEntities();
         if (tiles == null || tiles.length == 0 || sections == null) return null;
 
@@ -100,7 +122,9 @@ public class ChunkManager implements Listener {
             boolean hide = false;
             try {
                 int s = (tile.getY() >> 4) - minSection;
-                if (s >= 0 && s < sections.length && sections[s] != null) {
+                if (maskTop != Mask.NONE && tile.getY() <= maskTop) {
+                    hide = true;
+                } else if (hidden && s >= 0 && s < sections.length && sections[s] != null) {
                     hide = compat.isOre(sections[s].getBlockId(tile.getX(), tile.getY() & 15, tile.getZ()));
                 }
             } catch (Throwable ignored) {
@@ -124,7 +148,7 @@ public class ChunkManager implements Listener {
         return new Column(column.getX(), column.getZ(), column.isFullChunk(), sections, remaining, heightmaps);
     }
 
-    private boolean processColumn(Player player, int chunkX, int chunkZ, BaseChunk[] sections) {
+    private boolean processColumn(Player player, int chunkX, int chunkZ, BaseChunk[] sections, int maskTop) {
         if (sections == null || sections.length == 0) return false;
 
         World world = player.getWorld();
@@ -175,6 +199,13 @@ public class ChunkManager implements Listener {
                         int worldZ = (chunkZ << 4) + z;
                         if (!isEnclosed(cache, sections, s, chunkX, chunkZ, x, y, z)) {
                             if (!proximity) continue;
+                            // Under the freecam mask the ore goes as rock and is not tracked: the chunk is
+                            // processed again when the player gets down there.
+                            if (worldY <= maskTop) {
+                                section.set(x, y, z, compat.getReplacementId(blockId, worldY, env));
+                                modified = true;
+                                continue;
+                            }
                             if (exposedOres == null) exposedOres = new ArrayList<Long>();
                             long packed = BlockManager.pack(worldX, worldY, worldZ);
                             exposedOres.add(packed);

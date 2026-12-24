@@ -115,6 +115,34 @@ long-range-blocks:
   - HOPPER
   - BREWING_STAND
 
+# Structures that give themselves away by their shape and their blocks (mineshafts, monuments, monster rooms).
+# Their blocks are sent covered (rock, or water at the bottom of the sea) until a player is within "distance" blocks.
+# Entries under "rules" are matched against the game's structure keys ("match" lists them, the entry name by default).
+#   underground-only: only cover what is at least 4 blocks under the lowest ground around (not what can be seen)
+#   fill-air: also cover the underground air of the structure, so corridors and rooms have no shape
+structures:
+  enabled: true
+  rules:
+    mineshaft:
+      match: [mineshaft, mineshaft_mesa]
+      distance: 16
+      fill-air: true
+      underground-only: true
+      blocks: ['*OAK_PLANKS', '*OAK_FENCE', '*OAK_LOG', '*OAK_WOOD', '*OAK_SLAB', '*CHAIN', TORCH, WALL_TORCH, RAIL, COBWEB]
+    monument:
+      distance: 48
+      water: true
+      underground-only: false
+      blocks: ['*PRISMARINE*', SEA_LANTERN, SPONGE, WET_SPONGE, GOLD_BLOCK]
+  # Monster rooms are not structures for the game: they are found by their spawner over mossy cobblestone.
+  dungeon:
+    enabled: true
+    radius: 5
+    distance: 16
+    fill-air: true
+    underground-only: true
+    blocks: [COBBLESTONE, MOSSY_COBBLESTONE, SPAWNER, CHEST]
+
 # Also remove hidden chests/spawners/vaults from the block entity list of the chunk packet and drop the
 # packets that point at them (spawner mob data, chest lid animation, spawner particles). Without this,
 # "storage ESP" and packet-reading hacks still find them.
@@ -244,6 +272,9 @@ messages:
     seed-spots: '<gray>Seed spots known: <white>{chunks}</white> old chunks · veins taken off them: <white>{moved}</white> moved, <white>{removed}</white> removed</gray>'
     loot: '<gray>Loot seeds randomised: <white>{count}</white></gray>'
     seed-hash: '<gray>Seed hash hidden from clients: {state}</gray>'
+    structures: '<gray>Chunks sent with structures covered: <white>{chunks}</white> · reading structures: <white>{index}</white> ms in total</gray>'
+    freecam-on: '<gray>Freecam mask: <green>on</green> (chunks masked now: <white>{masked}</white>, sent again: <white>{revealed}</white>)</gray>'
+    freecam-off: '<gray>Freecam mask: <red>off</red></gray>'
     'on': '<green>yes</green>'
     'off': '<red>no</red>'
     detection-on: '<gray>X-ray detection: <green>on</green> (alerts sent: <white>{alerts}</white>)</gray>'

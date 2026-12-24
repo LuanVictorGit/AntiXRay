@@ -52,6 +52,7 @@ public class Compatibility {
     private volatile int deepslateId;
     private volatile int netherId;
     private volatile int endId;
+    private volatile int waterId;
 
     public Compatibility(AntiXray plugin) {
         this.plugin = plugin;
@@ -65,6 +66,7 @@ public class Compatibility {
         this.deepslateId = stateId(StateTypes.DEEPSLATE, stone);
         this.netherId = stateId(StateTypes.NETHERRACK, stone);
         this.endId = stateId(StateTypes.END_STONE, stone);
+        this.waterId = stateId(StateTypes.WATER, stone);
 
         Map<String, Integer> explicit = new HashMap<String, Integer>();
         for (Map.Entry<String, String> e : plugin.getConfiguration().getHiddenReplacements().entrySet()) {
@@ -120,6 +122,39 @@ public class Compatibility {
         if (env == World.Environment.NETHER) return netherId;
         if (env == World.Environment.THE_END) return endId;
         return y <= 0 ? deepslateId : normalId;
+    }
+
+    /** What covers a structure block: still water at the bottom of the sea, rock everywhere else. */
+    int fillerId(boolean water, int y, World.Environment env) {
+        return water ? waterId : getReplacementId(y, env);
+    }
+
+    ClientVersion clientVersion() {
+        return serverVersion;
+    }
+
+    boolean isAir(int stateId) {
+        if (stateId <= 0) return true;
+        String name = name(stateId);
+        return name.equals("air") || name.equals("cave_air");
+    }
+
+    boolean matches(Config.StructureRule rule, int stateId) {
+        if (stateId <= 0) return false;
+        Boolean known = rule.cache.get(stateId);
+        if (known == null) {
+            known = rule.blocks.contains(name(stateId));
+            rule.cache.put(stateId, known);
+        }
+        return known;
+    }
+
+    private String name(int stateId) {
+        try {
+            return Config.normalize(WrappedBlockState.getByGlobalId(serverVersion, stateId, false).getType().getName());
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     public boolean isOre(int stateId) {

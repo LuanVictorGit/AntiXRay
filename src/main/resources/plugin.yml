@@ -23,3 +23,6 @@ permissions:
   antixray.exempt:
     description: Never triggers x-ray alerts
     default: false
+  antixray.freecam.bypass:
+    description: Gets the world without the anti-freecam mask
+    default: op
