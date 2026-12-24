@@ -4,7 +4,9 @@ import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.ChestBoat;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Minecart;
 import org.bukkit.entity.Player;
@@ -184,7 +186,7 @@ final class EntityHider implements Listener {
             if (!isOwned(entity)) continue;
 
             if (sight == null) {
-                sight = new Sight(player.getWorld(), plugin.getCompatibility());
+                sight = new Sight(player.getWorld(), plugin.getCompatibility(), plugin.getConfiguration().getLiquids());
             }
 
             if (shouldShow(player, entity, eyeX, eyeY, eyeZ, sight, tracked)) {
@@ -197,7 +199,9 @@ final class EntityHider implements Listener {
     }
 
     private boolean isHideable(Entity entity) {
-        return (entity instanceof LivingEntity && !(entity instanceof ArmorStand)) || entity instanceof Minecart;
+        // Item frames and chest boats mark storage rooms; armor stands stay, plugins build visuals with them.
+        return (entity instanceof LivingEntity && !(entity instanceof ArmorStand)) || entity instanceof Minecart
+            || entity instanceof ItemFrame || entity instanceof ChestBoat;
     }
 
     private boolean shouldShow(Player player, Entity entity, double eyeX, double eyeY, double eyeZ, Sight sight, Tracked tracked) {
@@ -240,7 +244,7 @@ final class EntityHider implements Listener {
         }
 
         if (sight == null) {
-            sight = new Sight(player.getWorld(), plugin.getCompatibility());
+            sight = new Sight(player.getWorld(), plugin.getCompatibility(), plugin.getConfiguration().getLiquids());
         }
 
         if (sight.canSee(eyeX, eyeY, eyeZ, cx, cy, cz)) {

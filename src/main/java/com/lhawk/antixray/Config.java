@@ -25,6 +25,7 @@ public class Config {
     private volatile Set<String> hiddenBlocks = Collections.emptySet();
     private volatile Map<String, String> hiddenReplacements = Collections.emptyMap();
     private volatile int proximityDistance;
+    private volatile Sight.Liquids liquids = new Sight.Liquids(6, 24, 1, 5);
     private volatile int longRangeDistance;
     private volatile Set<String> longRangeBlocks = Collections.emptySet();
     private volatile boolean hideBlockEntities;
@@ -66,6 +67,11 @@ public class Config {
         this.hiddenReplacements = Collections.unmodifiableMap(newReplacements);
 
         this.proximityDistance = Math.max(0, Math.min(64, c.getInt("proximity-distance", 16)));
+        this.liquids = new Sight.Liquids(
+            Math.max(0, c.getDouble("liquid-sight.water", 6)),
+            Math.max(0, c.getDouble("liquid-sight.long-range-water", 24)),
+            Math.max(0, c.getDouble("liquid-sight.inside-lava", 1)),
+            Math.max(0, c.getDouble("liquid-sight.inside-lava-fire-resistance", 5)));
         this.longRangeDistance = Math.max(0, Math.min(96, c.getInt("long-range-distance", 48)));
         this.longRangeBlocks = blockSet(c.getStringList("long-range-blocks"));
         this.hideBlockEntities = c.getBoolean("hide-block-entities", true);
@@ -236,6 +242,7 @@ public class Config {
     public Set<String> getHiddenBlocks() { return hiddenBlocks; }
     public Map<String, String> getHiddenReplacements() { return hiddenReplacements; }
     public int getProximityDistance() { return proximityDistance; }
+    Sight.Liquids getLiquids() { return liquids; }
     public int getLongRangeDistance() { return proximityDistance > 0 ? Math.max(proximityDistance, longRangeDistance) : 0; }
     public Set<String> getLongRangeBlocks() { return longRangeBlocks; }
     /** Largest distance at which any hidden block can be revealed. */

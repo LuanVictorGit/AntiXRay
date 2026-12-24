@@ -1,5 +1,6 @@
 package com.lhawk.antixray;
 
+import org.bukkit.Material;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.World;
@@ -129,7 +130,7 @@ final class MiningMonitor implements Listener {
             boolean sameVein = data.isNearKnownOre(block.getX(), block.getY(), block.getZ(), d.veinRadius);
             data.addOre(now, block.getX(), block.getY(), block.getZ());
             if (!sameVein) {
-                boolean hidden = !isNaturallyExposed(block, miner);
+                boolean hidden = !isNaturallyExposed(block, miner, player.getEyeLocation().getBlock().getType() == Material.LAVA);
                 data.veins.addLast(new long[] {now, hidden ? 1 : 0});
             }
             miner.dug.add(pos);
@@ -160,12 +161,14 @@ final class MiningMonitor implements Listener {
         }
     }
 
-    /** True when the ore touches open space the player did not dig: cave air, water, lava, an explosion crater. */
-    private boolean isNaturallyExposed(Block ore, Miner miner) {
+    /** True when the ore touches open space the player did not dig: cave air, water, an explosion crater. */
+    private boolean isNaturallyExposed(Block ore, Miner miner, boolean eyeInLava) {
         Compatibility compat = plugin.getCompatibility();
         for (int[] off : Sight.OFFSETS) {
             Block side = ore.getRelative(off[0], off[1], off[2]);
-            if (compat.isOccluding(side.getType())) continue;
+            // Lava hides what is behind it: an ore that only touches lava was not in plain sight, unless the
+            // miner is swimming in that lava and saw it from close.
+            if (compat.isOccluding(side.getType()) || (!eyeInLava && side.getType() == Material.LAVA)) continue;
             if (!miner.dug.contains(BlockManager.pack(side.getX(), side.getY(), side.getZ()))) return true;
         }
         return false;

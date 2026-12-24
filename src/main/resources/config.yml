@@ -72,6 +72,14 @@ hidden-blocks:
 # Maximum distance (in blocks, up to 64) at which exposed hidden blocks are shown while in line of sight.
 proximity-distance: 16
 
+# Seeing through liquids, in blocks of liquid along the line of sight. Lava always hides what is behind it;
+# only a player inside the lava sees a little. Long-range blocks (chests, spawners...) use their own water value.
+liquid-sight:
+  water: 6
+  long-range-water: 24
+  inside-lava: 1
+  inside-lava-fire-resistance: 5
+
 # Blocks that are few but stand out when missing (chests, storage, spawners, rails, mineral blocks...) are
 # shown in line of sight from further away (up to 96). Still only when nothing blocks the view, so hacks cannot see them through walls.
 long-range-distance: 64

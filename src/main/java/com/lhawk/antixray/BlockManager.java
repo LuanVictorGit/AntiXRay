@@ -26,6 +26,7 @@ import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.potion.PotionEffectType;
 
 import java.util.Collections;
 import java.util.HashSet;
@@ -156,8 +157,12 @@ public class BlockManager implements Listener {
         return players.size();
     }
 
+    private Sight newSight(World world) {
+        return new Sight(world, plugin.getCompatibility(), plugin.getConfiguration().getLiquids());
+    }
+
     public void revealAround(Player miner, Block center) {
-        Sight sight = new Sight(center.getWorld(), plugin.getCompatibility());
+        Sight sight = newSight(center.getWorld());
         sight.setAir(center);
         for (int[] off : Sight.OFFSETS) {
             Block adj = center.getRelative(off[0], off[1], off[2]);
@@ -185,12 +190,13 @@ public class BlockManager implements Listener {
             }
             addHiddenOre(player, block.getX(), block.getY(), block.getZ(), far);
             Location eye = player.getEyeLocation();
+            sight.setFireResistant(player.hasPotionEffect(PotionEffectType.FIRE_RESISTANCE));
             if (plugin.getConfiguration().isDebug()) {
                 debug("revealToViewers " + block.getType() + " " + block.getLocation().toVector() + " to " + player.getName()
-                    + " eye=" + eye.toVector() + " visibility=" + sight.visibility(eye.getX(), eye.getY(), eye.getZ(), block.getX(), block.getY(), block.getZ()));
+                    + " eye=" + eye.toVector() + " visibility=" + sight.visibility(eye.getX(), eye.getY(), eye.getZ(), block.getX(), block.getY(), block.getZ(), far));
             }
             if (distanceSq <= distance * distance
-                && sight.visibility(eye.getX(), eye.getY(), eye.getZ(), block.getX(), block.getY(), block.getZ()) == Sight.VISIBLE) {
+                && sight.visibility(eye.getX(), eye.getY(), eye.getZ(), block.getX(), block.getY(), block.getZ(), far) == Sight.VISIBLE) {
                 revealToPlayer(player, block);
             }
         }
@@ -203,7 +209,8 @@ public class BlockManager implements Listener {
         World world = loc.getWorld();
         if (distance <= 0 || world == null) return true;
 
-        Sight sight = new Sight(world, plugin.getCompatibility());
+        Sight sight = newSight(world);
+        sight.setFireResistant(player.hasPotionEffect(PotionEffectType.FIRE_RESISTANCE));
         double eyeX = loc.getX();
         double eyeY = loc.getY() + player.getEyeHeight();
         double eyeZ = loc.getZ();
@@ -241,7 +248,7 @@ public class BlockManager implements Listener {
                         chunk.far.remove(pos);
                         continue;
                     }
-                    int visibility = sight.visibility(eyeX, eyeY, eyeZ, x, y, z);
+                    int visibility = sight.visibility(eyeX, eyeY, eyeZ, x, y, z, chunk.far.contains(pos));
                     if (visibility == Sight.VISIBLE) {
                         revealToPlayer(player, block);
                     } else if (visibility == Sight.ENCLOSED) {
@@ -433,7 +440,7 @@ public class BlockManager implements Listener {
 
         if (plugin.getCompatibility().isOre(placed.getType())) {
             revealToPlayer(player, placed);
-            revealToViewers(placed, new Sight(placed.getWorld(), plugin.getCompatibility()));
+            revealToViewers(placed, newSight(placed.getWorld()));
             return;
         }
 
@@ -505,7 +512,7 @@ public class BlockManager implements Listener {
         World world = blocks.get(0).getWorld();
         if (!plugin.getConfiguration().isWorldProtected(world)) return;
 
-        Sight sight = new Sight(world, plugin.getCompatibility());
+        Sight sight = newSight(world);
         if (removed) {
             for (Block b : blocks) {
                 sight.setAir(b);
